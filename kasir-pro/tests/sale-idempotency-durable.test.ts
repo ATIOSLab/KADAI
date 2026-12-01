@@ -16,7 +16,15 @@ test("kunci idempotensi tersimpan permanen pada baris penjualan", () => {
   // mengirim ulang pembayaran sesudah proses server hidup ulang - justru keadaan
   // yang paling mungkin terjadi saat jawaban hilang di jalan - akan membuat
   // transaksi kedua atas pembayaran yang sama.
-  assert.match(schema, /idempotencyKey\s+String\?\s+@unique/);
+  //
+  // Keunikannya kini PER TENANT (storeId, idempotencyKey), bukan global: kunci
+  // global membuat tenant yang kebetulan memakai kunci sama dengan tenant lain
+  // ditolak selamanya (R-009). Lihat tests/idempotency-scope.test.ts.
+  assert.doesNotMatch(schema, /idempotencyKey\s+String\?\s+@unique/);
+  assert.match(
+    schema,
+    /@@unique\(\[storeId, idempotencyKey\], map: "sales_storeId_idempotencyKey_key"\)/
+  );
   assert.doesNotMatch(route, /salesIdempotencyMap/);
   assert.match(migration, /ALTER TABLE "sales" ADD COLUMN "idempotencyKey" TEXT;/);
   assert.match(

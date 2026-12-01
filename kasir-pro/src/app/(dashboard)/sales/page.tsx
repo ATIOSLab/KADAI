@@ -65,7 +65,7 @@ export default function SalesPage() {
   const [paymentFilter, setPaymentFilter] = useState("ALL");
   const [dateFilter, setDateFilter] = useState("ALL");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [pagination, setPagination] = useState({
     page: 1,
     limit: pageSize,
@@ -102,8 +102,9 @@ export default function SalesPage() {
             params.set("startDate", todayStr);
             params.set("endDate", todayStr);
           } else if (dateFilter === "WEEK") {
-            const past7 = new Date(now.getTime() - 7 * 86400000);
-            params.set("startDate", toLocalIsoDate(past7));
+            // 7 hari terakhir inklusif (hari ini + 6 hari sebelumnya)
+            const past6 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+            params.set("startDate", toLocalIsoDate(past6));
             params.set("endDate", todayStr);
           } else if (dateFilter === "MONTH") {
             const startMonth = new Date(now.getFullYear(), now.getMonth(), 1);
@@ -148,24 +149,32 @@ export default function SalesPage() {
       toast.error("Tidak ada data transaksi untuk diekspor");
       return;
     }
+    const csvCell = (val: unknown) => {
+      const raw = String(val ?? "");
+      // Neutralize spreadsheet formula injection (=, +, -, @, tab, CR)
+      const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replaceAll('"', '""')}"`;
+    };
     const headers = ["Invoice", "Pelanggan", "Kasir", "Total", "Metode", "Status", "Waktu"];
     const rows = sales.map((s) => [
-      s.invoiceNumber,
-      `"${s.customerName || "-"}"`,
-      `"${s.cashier?.name || "-"}"`,
-      s.totalAmount,
-      paymentLabels[s.paymentType] || s.paymentType,
-      s.isVoided ? "Batal (Void)" : "Berhasil",
-      `"${new Date(s.createdAt).toLocaleString("id-ID")}"`,
+      csvCell(s.invoiceNumber),
+      csvCell(s.customerName || "-"),
+      csvCell(s.cashier?.name || "-"),
+      csvCell(s.totalAmount),
+      csvCell(paymentLabels[s.paymentType] || s.paymentType),
+      csvCell(s.isVoided ? "Batal (Void)" : "Berhasil"),
+      csvCell(new Date(s.createdAt).toLocaleString("id-ID")),
     ]);
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
+    const csvText = "\uFEFF" + [headers.map(csvCell).join(","), ...rows.map((r) => r.join(","))].join("\r\n");
+    const blob = new Blob([csvText], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `kadai-sales-${toLocalIsoDate()}.csv`);
+    link.href = url;
+    link.download = `kadai-sales-${toLocalIsoDate()}.csv`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     toast.success("File CSV transaksi berhasil diunduh");
   };
 
@@ -211,7 +220,7 @@ export default function SalesPage() {
               setPage(1);
             }}
           >
-            <SelectTrigger className="h-10 text-xs">
+            <SelectTrigger aria-label="Filter metode pembayaran" className="h-10 text-xs">
               <SelectValue placeholder="Metode Pembayaran" />
             </SelectTrigger>
             <SelectContent>
@@ -233,7 +242,7 @@ export default function SalesPage() {
               setPage(1);
             }}
           >
-            <SelectTrigger className="h-10 text-xs">
+            <SelectTrigger aria-label="Filter rentang waktu" className="h-10 text-xs">
               <SelectValue placeholder="Rentang Tanggal" />
             </SelectTrigger>
             <SelectContent>
@@ -244,6 +253,23 @@ export default function SalesPage() {
             </SelectContent>
           </Select>
         </div>
+
+        {(search.trim() || paymentFilter !== "ALL" || dateFilter !== "ALL") && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-h-10 text-xs text-muted-foreground"
+            onClick={() => {
+              setSearch("");
+              setPaymentFilter("ALL");
+              setDateFilter("ALL");
+              setPage(1);
+            }}
+          >
+            Reset Filter
+          </Button>
+        )}
       </div>
 
       <Card>
@@ -325,10 +351,14 @@ export default function SalesPage() {
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="w-8 h-8"
+                        className="h-9 w-9"
                         asChild
                       >
-                        <Link href={`/sales/${sale.id}`}>
+                        <Link
+                          href={`/sales/${sale.id}`}
+                          aria-label={`Detail transaksi ${sale.invoiceNumber}`}
+                          title="Detail & Cetak Ulang"
+                        >
                           <Eye className="w-4 h-4" />
                         </Link>
                       </Button>

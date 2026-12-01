@@ -111,7 +111,7 @@ const sections: TermSection[] = [
     icon: RefreshCw,
     title: "9. Pembaruan Ketentuan",
     intro:
-      "ATIOSLab berhak memperbarui Syarat & Ketentuan ini sewaktu-waktu guna menyesuaikan dengan inovasi teknologi dan regulasi pemerintah yang berlaku. Tanggal pembaruan terakhir akan selalu dicantumkan pada bagian atas dokumen ini. Penggunaan berkelanjutan atas layanan KADAI setelah pembaruan menandakan persetujuan Anda terhadap ketentuan yang diperbarui.",
+      "NEW ASIA TECH berhak memperbarui Syarat & Ketentuan ini sewaktu-waktu guna menyesuaikan dengan inovasi teknologi dan regulasi pemerintah yang berlaku. Tanggal pembaruan terakhir akan selalu dicantumkan pada bagian atas dokumen ini. Penggunaan berkelanjutan atas layanan KADAI setelah pembaruan menandakan persetujuan Anda terhadap ketentuan yang diperbarui.",
   },
 ];
 
@@ -120,7 +120,7 @@ export default function TermsPage() {
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col font-sans">
       <SiteHeader dashboardPath={null} />
 
-      <main className="flex-1 py-12 sm:py-16">
+      <main className="flex-1 pt-24 sm:pt-28 pb-12 sm:pb-16">
         <div className="max-w-4xl mx-auto px-4 sm:px-6">
           {/* Header */}
           <div className="mb-10 text-center sm:text-left border-b border-slate-200 pb-8">

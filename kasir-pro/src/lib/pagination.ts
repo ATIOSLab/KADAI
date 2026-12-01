@@ -1,4 +1,12 @@
-export const TABLE_PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50] as const;
+export const TABLE_PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
+
+export function parsePageInput(value: string, totalPages: number): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isFinite(parsed) || Number.isNaN(parsed)) return null;
+  return clampPage(parsed, Math.max(1, totalPages));
+}
 
 export interface PaginationMeta {
   page: number;

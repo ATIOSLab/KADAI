@@ -20,7 +20,10 @@ test("katalog bisa diminta per cabang, dan cabang divalidasi milik tenant", () =
     productsRoute,
     /prisma\.outlet\.findFirst\(\{\s*where: \{ id: outletIdParam, storeId: scope\.storeId \}/
   );
-  assert.match(productsRoute, /\.\.\.\(outletFilter \? \{ outletId: outletFilter \} : \{\}\)/);
+  assert.match(
+    productsRoute,
+    /\.\.\.\(outletFilter \? \{ OR: \[\{ outletId: outletFilter \}, \{ outletId: null \}\] \} : \{\}\)/
+  );
 });
 
 test("sesi menyertakan cabang pengguna untuk layar kasir", () => {

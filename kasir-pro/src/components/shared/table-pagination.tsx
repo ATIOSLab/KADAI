@@ -1,7 +1,15 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, MoreHorizontal } from "lucide-react";
+import { useId, useState, type FormEvent } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  MoreHorizontal,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -10,7 +18,11 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
-import { TABLE_PAGE_SIZE_OPTIONS } from "@/lib/pagination";
+import {
+  clampPage,
+  parsePageInput,
+  TABLE_PAGE_SIZE_OPTIONS,
+} from "@/lib/pagination";
 
 type PaginationToken = number | "ellipsis";
 
@@ -69,35 +81,57 @@ export function TablePagination({
   onPageChange,
   onPageSizeChange,
 }: TablePaginationProps) {
+  const [jumpValue, setJumpValue] = useState("");
+  const jumpInputId = useId();
+
   if (totalItems <= 0) {
     return null;
   }
 
-  const startItem = (page - 1) * pageSize + 1;
-  const endItem = Math.min(page * pageSize, totalItems);
-  const pageTokens = buildPageTokens(page, totalPages);
+  const safeTotalPages = Math.max(1, totalPages);
+  const safePage = clampPage(page, safeTotalPages);
+  const startItem = (safePage - 1) * pageSize + 1;
+  const endItem = Math.min(safePage * pageSize, totalItems);
+  const pageTokens = buildPageTokens(safePage, safeTotalPages);
+
+  const resolvedOptions = pageSizeOptions.includes(pageSize)
+    ? pageSizeOptions
+    : [...pageSizeOptions, pageSize].sort((a, b) => a - b);
+
+  const handleJumpSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const targetPage = parsePageInput(jumpValue, safeTotalPages);
+    if (targetPage !== null) {
+      onPageChange(targetPage);
+    }
+    setJumpValue("");
+  };
 
   return (
-    <div
+    <nav
+      aria-label="Navigasi halaman tabel"
       className={cn(
-        "flex flex-col gap-3 border-t border-black/10 pt-4 md:flex-row md:items-center md:justify-between",
+        "flex flex-col gap-3 border-t border-border pt-4 lg:flex-row lg:items-center lg:justify-between",
         className
       )}
     >
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:gap-4">
+      <div className="flex flex-wrap items-center gap-3 sm:gap-4">
         <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-text-muted">
+          <span className="text-xs sm:text-sm font-medium text-text-muted">
             Baris per halaman
           </span>
           <Select
             value={String(pageSize)}
             onValueChange={(value) => onPageSizeChange(Number(value))}
           >
-            <SelectTrigger className="h-9 w-[88px] rounded-lg">
+            <SelectTrigger
+              aria-label="Pilih jumlah baris per halaman"
+              className="h-9 w-[82px] rounded-lg"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              {pageSizeOptions.map((option) => (
+              {resolvedOptions.map((option) => (
                 <SelectItem key={option} value={String(option)}>
                   {option}
                 </SelectItem>
@@ -106,59 +140,125 @@ export function TablePagination({
           </Select>
         </div>
 
-        <p className="text-sm font-medium text-text-muted">
-          Menampilkan {startItem}-{endItem} dari {totalItems} {itemLabel}
+        <p className="text-xs sm:text-sm font-medium text-text-muted tabular-nums">
+          Menampilkan <span className="font-semibold text-foreground">{startItem}–{endItem}</span> dari{" "}
+          <span className="font-semibold text-foreground">{totalItems}</span> {itemLabel}
         </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={page <= 1}
-          onClick={() => onPageChange(page - 1)}
-        >
-          <ChevronLeft className="h-4 w-4" />
-          Sebelumnya
-        </Button>
-
         <div className="flex items-center gap-1">
-          {pageTokens.map((token, index) =>
-            token === "ellipsis" ? (
-              <span
-                key={`ellipsis-${index}`}
-                className="flex h-8 w-8 items-center justify-center text-text-muted"
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </span>
-            ) : (
-              <Button
-                key={token}
-                variant={token === page ? "outline" : "ghost"}
-                size="sm"
-                aria-current={token === page ? "page" : undefined}
-                className={cn(
-                  "min-w-8 px-0",
-                  token === page && "bg-bg-main"
-                )}
-                onClick={() => onPageChange(token)}
-              >
-                {token}
-              </Button>
-            )
-          )}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-9 w-9 px-0 hidden sm:inline-flex"
+            aria-label="Halaman pertama"
+            title="Halaman pertama"
+            disabled={safePage <= 1}
+            onClick={() => onPageChange(1)}
+          >
+            <ChevronsLeft className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-9 px-2.5"
+            aria-label="Halaman sebelumnya"
+            disabled={safePage <= 1}
+            onClick={() => onPageChange(safePage - 1)}
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <span className="hidden sm:inline">Sebelumnya</span>
+          </Button>
+
+          <div className="flex items-center gap-1">
+            {pageTokens.map((token, index) =>
+              token === "ellipsis" ? (
+                <span
+                  key={`ellipsis-${index}`}
+                  className="flex h-9 w-7 items-center justify-center text-text-muted"
+                  aria-hidden="true"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </span>
+              ) : (
+                <Button
+                  key={token}
+                  type="button"
+                  variant={token === safePage ? "outline" : "ghost"}
+                  size="sm"
+                  aria-label={`Halaman ${token}`}
+                  aria-current={token === safePage ? "page" : undefined}
+                  className={cn(
+                    "h-9 min-w-9 px-2 tabular-nums",
+                    token === safePage &&
+                      "border-primary/40 bg-primary/10 text-primary font-bold"
+                  )}
+                  onClick={() => onPageChange(token)}
+                >
+                  {token}
+                </Button>
+              )
+            )}
+          </div>
+
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-9 px-2.5"
+            aria-label="Halaman berikutnya"
+            disabled={safePage >= safeTotalPages}
+            onClick={() => onPageChange(safePage + 1)}
+          >
+            <span className="hidden sm:inline">Berikutnya</span>
+            <ChevronRight className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-9 w-9 px-0 hidden sm:inline-flex"
+            aria-label="Halaman terakhir"
+            title="Halaman terakhir"
+            disabled={safePage >= safeTotalPages}
+            onClick={() => onPageChange(safeTotalPages)}
+          >
+            <ChevronsRight className="h-4 w-4" />
+          </Button>
         </div>
 
-        <Button
-          variant="ghost"
-          size="sm"
-          disabled={page >= totalPages}
-          onClick={() => onPageChange(page + 1)}
-        >
-          Berikutnya
-          <ChevronRight className="h-4 w-4" />
-        </Button>
+        {safeTotalPages > 1 && (
+          <form onSubmit={handleJumpSubmit} className="flex items-center gap-1.5 pl-1 border-l border-border">
+            <label htmlFor={jumpInputId} className="text-xs font-medium text-text-muted whitespace-nowrap">
+              Ke hal.
+            </label>
+            <Input
+              id={jumpInputId}
+              type="number"
+              inputMode="numeric"
+              min={1}
+              max={safeTotalPages}
+              placeholder={String(safePage)}
+              value={jumpValue}
+              onChange={(e) => setJumpValue(e.target.value)}
+              aria-label={`Loncat ke halaman 1 sampai ${safeTotalPages}`}
+              className="h-9 w-16 px-2 text-center text-xs tabular-nums"
+            />
+            <Button
+              type="submit"
+              variant="outline"
+              size="sm"
+              className="h-9 px-2.5 text-xs"
+              disabled={!jumpValue.trim()}
+            >
+              Buka
+            </Button>
+          </form>
+        )}
       </div>
-    </div>
+    </nav>
   );
 }

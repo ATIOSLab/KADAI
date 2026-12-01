@@ -37,6 +37,19 @@ export const ALL_AUTHENTICATED_ROLES = [
   "ACCOUNTANT",
 ] as const;
 
+// Baca OUTLET (read-only) = semua peran tenant terautentikasi (KD-P4 / R-002).
+// SUPER_ADMIN SENGAJA TIDAK TERMASUK: ia operator platform di atas tenant,
+// urusannya lewat modul /api/platform/*. Menulis outlet tetap ADMIN_MANAGER_ROLES.
+// Scope tenant tetap ditegakkan resolveTenantScope di handler.
+export const TENANT_READ_ROLES = [
+  "ADMIN",
+  "MANAGER",
+  "CASHIER",
+  "KITCHEN",
+  "INVENTORY",
+  "ACCOUNTANT",
+] as const;
+
 type RouteAccessRule = {
   path: string;
   roles: readonly AppRole[];

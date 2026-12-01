@@ -1,18 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { timingSafeEqual } from "crypto";
+import { prisma } from "@/lib/prisma";
 import { getSessionUserFromRequest } from "@/lib/session";
-import { ADMIN_ONLY_ROLES, hasRequiredRole } from "@/lib/rbac";
+import { PLATFORM_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { runDemoSeeding } from "@/lib/demo-seeder";
 
 // POST /api/admin/seed-demo
-// Endpoint bootstrap seeding klaster demo.
+// Endpoint bootstrap seeding klaster demo — operasi GLOBAL yang menulis lintas
+// banyak tenant sekaligus (berat dan berdampak luas), jadi HANYA boleh dipicu
+// oleh operator platform, bukan owner tenant mana pun.
 //
-// Otorisasi (TIDAK ada rahasia hardcoded — nilai literal di kode sama dengan
-// nilai yang bisa dibaca siapa pun di repo publik, sehingga tidak pernah boleh
-// menjadi kredensial yang valid):
-//   1. Sesi ADMIN yang login, ATAU
+// Otorisasi (fail-closed):
+//   1. Sesi dengan peran platform (PLATFORM_ROLES = SUPER_ADMIN), ATAU
 //   2. Header X-Seed-Key yang cocok dengan env SEED_ADMIN_SECRET
 //      (perbandingan timing-safe; tanpa env tersebut jalur ini fail-closed).
+//
+// R-066: sebelumnya gerbang memakai sesi ADMIN tenant biasa sehingga pemilik
+// toko mana pun bisa memicu operasi lintas-tenant ini. Kini sesi non-platform
+// ditolak 403 SEBELUM seeder dieksekusi.
 function samaPersis(a: string, b: string): boolean {
   const ba = Buffer.from(a);
   const bb = Buffer.from(b);
@@ -30,14 +35,41 @@ function hasValidSeedSecret(request: NextRequest): boolean {
 export async function POST(request: NextRequest) {
   try {
     const sessionUser = getSessionUserFromRequest(request);
-    const viaAdminSession =
-      !!sessionUser && hasRequiredRole(sessionUser.role, ADMIN_ONLY_ROLES);
 
-    if (!viaAdminSession && !hasValidSeedSecret(request)) {
-      return NextResponse.json(
-        { error: "Unauthorized: sesi ADMIN atau header X-Seed-Key yang sah diperlukan" },
-        { status: 401 }
-      );
+    // Jalur shared-secret (server-to-server) diperiksa lebih dulu; fail-closed
+    // bila SEED_ADMIN_SECRET tidak di-set.
+    if (!hasValidSeedSecret(request)) {
+      if (!sessionUser) {
+        return NextResponse.json(
+          {
+            error:
+              "Unauthorized: sesi peran platform atau header X-Seed-Key yang sah diperlukan",
+          },
+          { status: 401 }
+        );
+      }
+      if (!hasRequiredRole(sessionUser.role, PLATFORM_ROLES)) {
+        return NextResponse.json(
+          {
+            error:
+              "Forbidden: hanya peran platform (SUPER_ADMIN) yang boleh menjalankan seeding demo global",
+          },
+          { status: 403 }
+        );
+      }
+      // Endpoint ini berada di serverToServerApis (melewati revalidasi proxy);
+      // saat dipanggil dengan cookie sesi, wajib revalidasi status aktif + versi di DB.
+      const dbUser = await prisma.user.findUnique({
+        where: { id: sessionUser.id },
+        select: { isActive: true, role: true, updatedAt: true },
+      });
+      if (
+        !dbUser?.isActive ||
+        dbUser.role !== sessionUser.role ||
+        dbUser.updatedAt.toISOString() !== sessionUser.version
+      ) {
+        return NextResponse.json({ error: "Session expired" }, { status: 401 });
+      }
     }
 
     const result = await runDemoSeeding();

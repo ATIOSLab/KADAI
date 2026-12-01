@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Minus, Plus, X } from "lucide-react";
 import {
   getAvailablePricingBatchesForLine,
@@ -32,7 +32,10 @@ export function CartItemRow({ item }: CartItemRowProps) {
     availablePricingBatches,
     item.selectedBatchId
   );
-  const quantityInput = String(item.quantity);
+  const [draftQty, setDraftQty] = useState(String(item.quantity));
+  useEffect(() => {
+    setDraftQty(String(item.quantity));
+  }, [item.quantity]);
   const maxQuantity = item.maxStock;
   const selectedBatch = availablePricingBatches.find(
     (batch) => batch.id === item.selectedBatchId
@@ -117,14 +120,24 @@ export function CartItemRow({ item }: CartItemRowProps) {
           <Input
             type="text"
             inputMode="numeric"
-            value={quantityInput}
+            value={draftQty}
             onChange={(event) => {
               const sanitizedValue = event.target.value.replace(/\D/g, "");
-              if (!sanitizedValue) {
-                return;
+              setDraftQty(sanitizedValue);
+              if (sanitizedValue) {
+                const parsed = Number(sanitizedValue);
+                if (parsed >= 1) {
+                  updateQuantity(item.lineId, parsed);
+                }
               }
-
-              updateQuantity(item.lineId, Number(sanitizedValue));
+            }}
+            onBlur={() => {
+              const parsed = Number(draftQty);
+              if (!draftQty || !Number.isFinite(parsed) || parsed < 1) {
+                setDraftQty(String(item.quantity));
+              } else {
+                updateQuantity(item.lineId, parsed);
+              }
             }}
             className="h-7 w-14 px-2 text-center text-sm font-bold tabular-nums"
           />

@@ -205,7 +205,10 @@ function cspDirectives(scriptSrc: string): string {
  * 'strict-dynamic' menjaga script loader Next.js tetap berjalan.
  */
 export function buildCspHeader(nonce: string): string {
-  return cspDirectives(`'self' 'nonce-${nonce}' 'strict-dynamic'`);
+  // React 19 development mode requires eval() for callstack reconstruction.
+  // Production never includes 'unsafe-eval'.
+  const devEval = process.env.NODE_ENV === "development" ? " 'unsafe-eval'" : "";
+  return cspDirectives(`'self' 'nonce-${nonce}' 'strict-dynamic'${devEval}`);
 }
 
 /** Fallback CSP (tanpa nonce) untuk respons yang tidak bisa membawa nonce. */

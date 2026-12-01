@@ -21,6 +21,7 @@ export default function PosPage() {
   const [isShiftOpen, setIsShiftOpen] = useState(false);
   const [isPrinterOpen, setIsPrinterOpen] = useState(false);
   const [isCashMovementOpen, setIsCashMovementOpen] = useState(false);
+  const [isOnline, setIsOnline] = useState(true);
   const [printerConfig, setPrinterConfig] = useState<PrinterConfig>({
     type: "none",
     deviceName: null,
@@ -30,7 +31,23 @@ export default function PosPage() {
 
   useEffect(() => {
     setPrinterConfig(thermalPrinter.loadConfig());
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
   }, []);
+
+  const canRecordCashMovement =
+    user?.role === "ADMIN" ||
+    user?.role === "MANAGER" ||
+    user?.role === "ACCOUNTANT";
+  const backHref = user?.role === "CASHIER" ? "/sales" : "/dashboard";
+  const backLabel = user?.role === "CASHIER" ? "Kembali ke Riwayat Penjualan" : "Kembali ke Dashboard";
 
   const itemCount = useCart((state) => state.getItemCount());
   const grandTotal = useCart((state) => state.getGrandTotal());
@@ -47,18 +64,20 @@ export default function PosPage() {
       {/* POS Header */}
       <header className="h-14 bg-card border-b border-border flex items-center justify-between px-4 shrink-0 relative z-20">
         <div className="flex items-center gap-3">
-          <Button variant="ghost" size="icon" asChild className="size-8 rounded-lg">
-            <Link href="/dashboard">
+          <Button variant="ghost" size="icon" asChild className="h-10 w-10 rounded-lg">
+            <Link href={backHref} aria-label="Kembali ke Dashboard" title={backLabel}>
               <ArrowLeft className="size-4" />
             </Link>
           </Button>
           <div className="flex items-center gap-2.5">
             <KadaiLogoMark size={30} variant="on-light" className="shrink-0" />
             <div>
-              <h1 className="font-bold text-sm leading-tight text-foreground tracking-tight">KADAI</h1>
-              <p className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
+              <span className="block font-bold text-sm leading-tight text-foreground tracking-tight">
+                KADAI
+              </span>
+              <h1 className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wider">
                 Terminal Kasir POS
-              </p>
+              </h1>
             </div>
           </div>
         </div>
@@ -67,12 +86,13 @@ export default function PosPage() {
             size="sm"
             variant="outline"
             onClick={() => setIsPrinterOpen(true)}
-            className={`text-xs font-bold h-8 px-2.5 flex items-center gap-1.5 transition-all ${
+            className={`text-xs font-bold h-10 px-2.5 flex items-center gap-1.5 transition-all ${
               printerConfig.type !== "none" && printerConfig.deviceName
                 ? "border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                 : "border-slate-300 text-slate-700 hover:bg-slate-50"
             }`}
             title="Pengaturan Printer Kasir ESC/POS"
+            aria-label="Pengaturan Printer Kasir ESC/POS"
           >
             <Printer className={`size-3.5 ${
               printerConfig.type !== "none" && printerConfig.deviceName ? "text-emerald-600" : "text-slate-500"
@@ -87,23 +107,27 @@ export default function PosPage() {
             )}
           </Button>
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setIsCashMovementOpen(true)}
-            className="text-xs font-bold h-8 px-2.5 flex items-center gap-1.5 border-slate-300 text-slate-700 hover:bg-slate-50"
-            title="Catat Modal Kasir & Kas Belanja"
-          >
-            <span className="text-emerald-600 font-black">Rp</span>
-            <span className="hidden sm:inline">Kas & Modal</span>
-          </Button>
+          {canRecordCashMovement && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setIsCashMovementOpen(true)}
+              className="text-xs font-bold h-10 px-2.5 flex items-center gap-1.5 border-slate-300 text-slate-700 hover:bg-slate-50"
+              title="Catat Modal Kasir & Kas Belanja"
+              aria-label="Catat Modal Kasir & Kas Belanja"
+            >
+              <span className="text-emerald-600 font-black">Rp</span>
+              <span className="hidden sm:inline">Kas & Modal</span>
+            </Button>
+          )}
 
           <Button
             size="sm"
             variant="outline"
             onClick={() => setIsShiftOpen(true)}
-            className="text-xs font-bold h-8 px-2.5 flex items-center gap-1.5 border-slate-300"
+            className="text-xs font-bold h-10 px-2.5 flex items-center gap-1.5 border-slate-300"
             title="Laporan Kas & Tutup Shift"
+            aria-label="Laporan Kas & Tutup Shift"
           >
             <Calculator className="size-3.5 text-primary" />
             <span className="hidden sm:inline">Tutup Shift</span>
@@ -112,9 +136,21 @@ export default function PosPage() {
           <span className="text-xs font-semibold text-muted-foreground hidden sm:inline-block">
             {roleLabel}: {user?.name ?? "Memuat..."}
           </span>
-          <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-            <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
-            Online
+          <div
+            className={cn(
+              "inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[10px] font-bold border",
+              isOnline
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-rose-50 text-rose-700 border-rose-200"
+            )}
+          >
+            <span
+              className={cn(
+                "size-1.5 rounded-full",
+                isOnline ? "bg-emerald-500 animate-pulse" : "bg-rose-500"
+              )}
+            />
+            {isOnline ? "Online" : "Offline"}
           </div>
         </div>
       </header>

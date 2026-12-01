@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   ArrowLeftRight,
   Plus,
@@ -15,11 +15,16 @@ import {
   Layers,
   Trash2,
 } from "lucide-react";
+import { PageHeader } from "@/components/shared/page-header";
+import { TablePagination } from "@/components/shared/table-pagination";
+import { paginateItems } from "@/lib/pagination";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -40,6 +45,7 @@ import { TableSkeleton } from "@/components/shared/loading-skeleton";
 import { EmptyState } from "@/components/shared/empty-state";
 import { StatCard } from "@/components/shared/stat-card";
 import { useConfirm } from "@/components/shared/confirm-dialog";
+import { apiFetch, ApiError } from "@/lib/api";
 
 interface TransferItem {
   id: string;
@@ -87,6 +93,8 @@ export default function StockTransfersPage() {
   const [products, setProducts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   // Create Modal State
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -104,44 +112,38 @@ export default function StockTransfersPage() {
   );
   const [processingId, setProcessingId] = useState<string | null>(null);
 
-  const fetchData = async () => {
+  const fetchData = useCallback(async () => {
     try {
       setLoading(true);
-      const [transfersRes, outletsRes, productsRes] = await Promise.all([
-        fetch("/api/inventory/transfers"),
-        fetch("/api/outlets"),
-        fetch("/api/products?limit=100"),
-      ]);
-
       const [transfersData, outletsData, productsData] = await Promise.all([
-        transfersRes.json(),
-        outletsRes.json(),
-        productsRes.json(),
+        apiFetch<{ data: any[] }>("/api/inventory/transfers"),
+        apiFetch<{ data: any[] }>("/api/outlets"),
+        apiFetch<{ data: any[] }>("/api/products?limit=100"),
       ]);
 
-      if (transfersRes.ok) setTransfers(transfersData.data || []);
-      if (outletsRes.ok) {
-        const outList = outletsData.data || [];
-        setOutlets(outList);
-        if (outList.length > 0 && !sourceOutletId) {
-          // Default source: main outlet or warehouse
-          const main = outList.find((o: any) => o.isMain) || outList[0];
-          setSourceOutletId(main.id);
-          const other = outList.find((o: any) => o.id !== main.id);
-          if (other) setDestinationOutletId(other.id);
+      setTransfers(transfersData.data || []);
+      const outList = outletsData.data || [];
+      setOutlets(outList);
+      if (outList.length > 0) {
+        // Default source: main outlet or warehouse
+        const main = outList.find((o: any) => o.isMain) || outList[0];
+        setSourceOutletId((prev) => prev || main.id);
+        const other = outList.find((o: any) => o.id !== main.id);
+        if (other) {
+          setDestinationOutletId((prev) => prev || other.id);
         }
       }
-      if (productsRes.ok) setProducts(productsData.data || []);
-    } catch {
-      toast.error("Gagal memuat data mutasi transfer");
+      setProducts(productsData.data || []);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Gagal memuat data mutasi transfer");
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchData();
-  }, []);
+  }, [fetchData]);
 
   const handleOpenCreate = () => {
     if (outlets.length < 2) {
@@ -201,35 +203,31 @@ export default function StockTransfersPage() {
 
     try {
       setCreating(true);
-      const res = await fetch("/api/inventory/transfers", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sourceOutletId,
-          destinationOutletId,
-          notes,
-          items: transferLines.map((line) => {
-            const p = products.find((prod) => prod.id === line.productId);
-            return {
-              productId: line.productId,
-              quantity: line.quantity,
-              costPrice: p?.costPrice || 0,
-              notes: line.notes || null,
-            };
-          }),
-        }),
-      });
-
-      const json = await res.json();
-      if (res.ok) {
-        toast.success(`Transfer ${json.data.transferNumber} berhasil dibuat`);
-        setIsCreateOpen(false);
-        fetchData();
-      } else {
-        toast.error(json.error || "Gagal membuat transfer");
-      }
-    } catch {
-      toast.error("Terjadi kesalahan jaringan");
+      const json = await apiFetch<{ data: { transferNumber: string } }>(
+        "/api/inventory/transfers",
+        {
+          method: "POST",
+          body: {
+            sourceOutletId,
+            destinationOutletId,
+            notes,
+            items: transferLines.map((line) => {
+              const p = products.find((prod) => prod.id === line.productId);
+              return {
+                productId: line.productId,
+                quantity: line.quantity,
+                costPrice: p?.costPrice || 0,
+                notes: line.notes || null,
+              };
+            }),
+          },
+        }
+      );
+      toast.success(`Transfer ${json.data.transferNumber} berhasil dibuat`);
+      setIsCreateOpen(false);
+      fetchData();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Terjadi kesalahan jaringan");
     } finally {
       setCreating(false);
     }
@@ -252,24 +250,17 @@ export default function StockTransfersPage() {
 
     try {
       setProcessingId(id);
-      const res = await fetch("/api/inventory/transfers", {
+      const json = await apiFetch<{ message?: string }>("/api/inventory/transfers", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, action }),
+        body: { id, action },
       });
-
-      const json = await res.json();
-      if (res.ok) {
-        toast.success(json.message || "Status transfer berhasil diperbarui");
-        if (selectedTransfer?.id === id) {
-          setSelectedTransfer(null);
-        }
-        fetchData();
-      } else {
-        toast.error(json.error || "Gagal memperbarui transfer");
+      toast.success(json.message || "Status transfer berhasil diperbarui");
+      if (selectedTransfer?.id === id) {
+        setSelectedTransfer(null);
       }
-    } catch {
-      toast.error("Terjadi kesalahan jaringan");
+      fetchData();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Terjadi kesalahan jaringan");
     } finally {
       setProcessingId(null);
     }
@@ -286,23 +277,17 @@ export default function StockTransfersPage() {
   const countCancelled = transfers.filter((t) => t.status === "CANCELLED").length;
 
   return (
-    <div className="p-4 sm:p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-slate-900 flex items-center gap-2">
-            <ArrowLeftRight className="size-6 text-primary" />
-            Transfer Stok Antar Cabang
-          </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
-            Distribusi stok dari Gudang/Dapur Pusat ke gerai cabang & booth kaki lima dengan pelacakan status transit.
-          </p>
-        </div>
-
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Katalog & Rantai Pasok"
+        title="Transfer Stok Antar Cabang"
+        description="Distribusi stok dari Gudang/Dapur Pusat ke gerai cabang & booth kaki lima dengan pelacakan status transit."
+        icon={ArrowLeftRight}
+      >
         <Button onClick={handleOpenCreate} className="shadow-sm">
           <Plus className="size-4 mr-2" /> Buat Transfer Baru
         </Button>
-      </div>
+      </PageHeader>
 
       {/* Telemetry KPI Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -384,21 +369,24 @@ export default function StockTransfersPage() {
           onAction={handleOpenCreate}
         />
       ) : (
-        <div className="border border-border rounded-xl bg-card overflow-hidden shadow-xs">
-          <div className="neo-table overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 border-b border-border text-slate-700 font-bold">
-                <tr>
-                  <th className="py-3 px-4">Nomor Transfer</th>
-                  <th className="py-3 px-4">Tanggal Kirim</th>
-                  <th className="py-3 px-4">Rute Distribusi</th>
-                  <th className="py-3 px-4">Total Item</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {filteredTransfers.map((t) => {
+        (() => {
+          const paged = paginateItems(filteredTransfers, page, pageSize);
+          return (
+            <div className="border border-border rounded-xl bg-card overflow-hidden shadow-xs">
+              <div className="neo-table overflow-x-auto">
+                <table className="w-full text-left text-xs min-w-[680px]">
+                  <thead className="bg-muted/60 border-b border-border text-muted-foreground font-bold uppercase tracking-wider text-[11px]">
+                    <tr>
+                      <th className="py-3 px-4">Nomor Transfer</th>
+                      <th className="py-3 px-4">Tanggal Kirim</th>
+                      <th className="py-3 px-4">Rute Distribusi</th>
+                      <th className="py-3 px-4">Total Item</th>
+                      <th className="py-3 px-4">Status</th>
+                      <th className="py-3 px-4 text-right">Aksi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {paged.data.map((t) => {
                   const totalUnits = t.items.reduce((acc, i) => acc + i.quantity, 0);
                   const isProcessing = processingId === t.id;
 
@@ -428,12 +416,12 @@ export default function StockTransfersPage() {
                       </td>
                       <td className="py-3 px-4">
                         {t.status === "IN_TRANSIT" && (
-                          <Badge className="bg-amber-100 text-amber-900 border-amber-300 font-bold flex items-center gap-1 w-fit">
+                          <Badge className={`${statusColorClasses("warningStrong")} font-bold flex items-center gap-1 w-fit`}>
                             <Truck className="size-3" /> Dalam Pengiriman
                           </Badge>
                         )}
                         {t.status === "RECEIVED" && (
-                          <Badge className="bg-emerald-100 text-emerald-900 border-emerald-300 font-bold flex items-center gap-1 w-fit">
+                          <Badge className={`${statusColorClasses("successStrong")} font-bold flex items-center gap-1 w-fit`}>
                             <CheckCircle2 className="size-3" /> Selesai Diterima
                           </Badge>
                         )}
@@ -494,7 +482,22 @@ export default function StockTransfersPage() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            page={paged.pagination.page}
+            pageSize={paged.pagination.limit}
+            totalItems={paged.pagination.total}
+            totalPages={paged.pagination.totalPages}
+            itemLabel="transfer"
+            className="px-4 pb-4"
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
         </div>
+          );
+        })()
       )}
 
       {/* Detail Dialog */}
@@ -507,12 +510,12 @@ export default function StockTransfersPage() {
             <DialogTitle className="flex items-center justify-between pr-4">
               <span>Detail Transfer {selectedTransfer?.transferNumber}</span>
               {selectedTransfer?.status === "IN_TRANSIT" && (
-                <Badge className="bg-amber-100 text-amber-900 border-amber-300">
+                <Badge className={`${statusColorClasses("warningStrong")}`}>
                   Dalam Pengiriman
                 </Badge>
               )}
               {selectedTransfer?.status === "RECEIVED" && (
-                <Badge className="bg-emerald-100 text-emerald-900 border-emerald-300">
+                <Badge className={`${statusColorClasses("successStrong")}`}>
                   Selesai Diterima
                 </Badge>
               )}
@@ -520,11 +523,11 @@ export default function StockTransfersPage() {
           </DialogHeader>
 
           {selectedTransfer && (
-            <div className="space-y-4 pt-2 text-xs">
-              <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-slate-50 border">
+            <DialogBody className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 gap-3 p-3 rounded-lg bg-muted/50 border border-border">
                 <div>
                   <span className="text-muted-foreground block text-[11px]">Cabang Asal:</span>
-                  <span className="font-bold text-slate-900 text-sm">
+                  <span className="font-bold text-foreground text-sm">
                     {selectedTransfer.sourceOutlet.name}
                   </span>
                   <span className="text-[10px] text-muted-foreground block font-mono">
@@ -543,30 +546,30 @@ export default function StockTransfersPage() {
               </div>
 
               {selectedTransfer.notes && (
-                <div className="p-2.5 rounded bg-slate-50 border text-slate-700">
-                  <span className="font-bold block text-[11px]">Catatan Pengiriman:</span>
+                <div className="p-2.5 rounded bg-muted/50 border border-border text-text-secondary">
+                  <span className="font-bold block text-[11px] text-foreground">Catatan Pengiriman:</span>
                   <p className="mt-0.5">{selectedTransfer.notes}</p>
                 </div>
               )}
 
               <div>
-                <h4 className="font-bold text-slate-900 mb-2 flex items-center gap-1.5">
+                <h4 className="font-bold text-foreground mb-2 flex items-center gap-1.5">
                   <Layers className="size-4 text-primary" /> Daftar Barang yang Dimutasi
                 </h4>
-                <div className="border rounded-lg overflow-hidden divide-y">
+                <div className="border border-border rounded-lg overflow-hidden divide-y divide-border">
                   {selectedTransfer.items.map((item) => (
                     <div
                       key={item.id}
-                      className="p-2.5 flex items-center justify-between hover:bg-slate-50"
+                      className="p-2.5 flex items-center justify-between hover:bg-muted/40"
                     >
                       <div>
-                        <span className="font-bold text-slate-900">{item.product.name}</span>
+                        <span className="font-bold text-foreground">{item.product.name}</span>
                         <span className="text-[10px] text-muted-foreground block font-mono">
                           SKU: {item.product.sku}
                         </span>
                       </div>
                       <div className="text-right">
-                        <span className="font-bold font-mono text-sm text-slate-900">
+                        <span className="font-bold font-mono text-sm text-foreground">
                           {item.quantity} {item.product.unit || "unit"}
                         </span>
                         {item.costPrice && Number(item.costPrice) > 0 && (
@@ -599,19 +602,20 @@ export default function StockTransfersPage() {
                   </Button>
                 </div>
               )}
-            </div>
+            </DialogBody>
           )}
         </DialogContent>
       </Dialog>
 
       {/* Create Transfer Dialog */}
       <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-        <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="max-w-xl">
           <DialogHeader>
             <DialogTitle>Buat Transfer Stok Antar Cabang</DialogTitle>
           </DialogHeader>
 
-          <form onSubmit={handleCreateSubmit} className="space-y-4 pt-2">
+          <form onSubmit={handleCreateSubmit} className="flex flex-col overflow-hidden">
+            <DialogBody className="space-y-4">
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1.5">
                 <Label>Cabang Asal (Pengirim) *</Label>
@@ -728,8 +732,9 @@ export default function StockTransfersPage() {
                 ))}
               </div>
             </div>
+            </DialogBody>
 
-            <DialogFooter className="pt-3 border-t">
+            <DialogFooter>
               <Button
                 type="button"
                 variant="outline"

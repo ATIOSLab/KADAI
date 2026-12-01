@@ -80,6 +80,17 @@ export async function PUT(
       if (emailTaken) return jsonError("Email sudah digunakan akun lain", 409);
     }
 
+    // Validasi store tujuan bila dipindah: harus ada dan bukan tenant demo
+    if (body.storeId !== undefined && body.storeId !== null) {
+      const targetStore = await prisma.store.findFirst({
+        where: { id: body.storeId, isDemo: false },
+        select: { id: true },
+      });
+      if (!targetStore) {
+        return jsonError("Tenant (store) tujuan tidak ditemukan atau bukan tenant operasional", 404);
+      }
+    }
+
     const updateData: Record<string, unknown> = {};
     if (body.name !== undefined) updateData.name = body.name;
     if (body.email !== undefined) updateData.email = body.email;

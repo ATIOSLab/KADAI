@@ -117,10 +117,12 @@ test("pemetaan modul per vertikal tepat (catering/laundry/kds/tables)", () => {
     "CATERING",
   ]);
   // Meja & QR self-order khusus dine-in; katering memakai modul booking.
+  // FNB_WARUNG sengaja tanpa modul `tables` (warung/kedai fokus transaksi cepat,
+  // "tanpa ribet meja" — lihat business-catalog.ts:445 & commit 2d3eac7). Ekspektasi
+  // lama yang menyertakan FNB_WARUNG sudah usang dan diperbaiki di sini.
   assert.deepEqual(typesWithModule("tables"), [
     "FNB_CAFE",
     "FNB_RESTAURANT",
-    "FNB_WARUNG",
   ]);
   assert.ok(!getModulesForType("CATERING").some((m) => m.key === "tables"));
   // Laundry punya tipenya sendiri; salon/bengkel (SERVICE) tidak lagi dapat menu Cuci.
@@ -314,8 +316,9 @@ test("middleware (proxy.ts) menegakkan gerbang vertikal dari katalog, bukan daft
     proxy.includes("isRouteAvailableForBusinessType"),
     "proxy.ts tidak memakai gerbang vertikal katalog"
   );
-  assert.ok(
-    proxy.includes("store: { select: { businessType: true } }"),
+  assert.match(
+    proxy,
+    /store:\s*\{\s*select:\s*\{[\s\S]*?businessType:\s*true/,
     "businessType harus diambil authoritative dari DB, bukan cookie"
   );
   assert.ok(!/businessType === "/.test(proxy), "proxy.ts masih membandingkan businessType literal");

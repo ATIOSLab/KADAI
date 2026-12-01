@@ -27,6 +27,7 @@ import {
 import { paginateItems } from "@/lib/pagination";
 import { cn, formatCurrency } from "@/lib/utils";
 import { apiFetch, ApiError } from "@/lib/api";
+import { useSessionUser } from "@/hooks/use-session-user";
 import {
   cleanupUploadedProductImage,
   uploadProductImage,
@@ -58,6 +59,9 @@ export default function ProductDetailPage({
 }) {
   const { id } = use(params);
   const router = useRouter();
+  const { user: currentUser } = useSessionUser();
+  const canDeleteProduct =
+    currentUser?.role === "ADMIN" || currentUser?.role === "MANAGER";
 
   const [product, setProduct] = useState<ProductDetailData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -392,6 +396,7 @@ export default function ProductDetailPage({
   return (
     <div className="space-y-6 animate-slide-up">
       <PageHeader
+        eyebrow="Katalog & Rantai Pasok"
         title={product.name}
         description={`SKU: ${product.sku}`}
         icon={Package}
@@ -404,9 +409,11 @@ export default function ProductDetailPage({
         <Button onClick={startEditing}>
           <Edit className="w-4 h-4 mr-1" /> Ubah
         </Button>
-        <Button variant="danger" onClick={() => setShowDelete(true)}>
-          <Trash2 className="w-4 h-4 mr-1" /> Hapus
-        </Button>
+        {canDeleteProduct && (
+          <Button variant="danger" onClick={() => setShowDelete(true)}>
+            <Trash2 className="w-4 h-4 mr-1" /> Hapus
+          </Button>
+        )}
       </PageHeader>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">

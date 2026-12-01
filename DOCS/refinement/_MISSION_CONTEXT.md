@@ -86,8 +86,38 @@ npx eslint .                     # lint
 npx next build                   # build produksi (mahal, ~3-6 menit)
 ```
 
-Untuk uji browser/HTTP lokal: `npx next dev -p 3000` lalu akses `http://localhost:3000`.
-Login uji (seed produksi): lihat `DOCS/refinement/BASELINE.md` bagian kredensial.
+Untuk uji browser/HTTP lokal: `npx next dev -p 3000` (sudah berjalan: `http://localhost:3000`).
+
+### 6.1 Harness sesi tanpa password (WAJIB dipakai ARGUS/TITAN)
+
+```bash
+cd D:/Aplikasi/KADAI/kasir-pro && set -a && . ./.env.local && set +a
+T="$HOME/.kadai-refinement/tokens"          # DI LUAR repo — jangan pernah pindahkan ke dalam repo
+node scripts/e2e/mint-sesi.mjs manager.resto@kadai.asia > "$T/manager.resto.txt"
+```
+
+Token siap pakai (7 peran, sudah dibuat): `superadmin`, `owner.resto`, `manager.resto`,
+`kasir.resto`, `dapur.resto`, `gudang.resto`, `akuntan.resto`, plus `kasir.laundry`,
+`operator.laundry`, `owner.laundry`. Pakai sebagai cookie `session=<isi file>`.
+TTL 2 jam. **PITFALL:** token memuat `version = users.updatedAt`, jadi setiap UPDATE baris user
+(mis. menyetel PIN) langsung membatalkan token lama → mint ulang setelah mengubah baris user.
+
+### 6.2 PIN supervisor lokal
+
+`KADAI_DEMO_PIN_SECRET` tidak ada di `.env.local`, jadi PIN hasil seed produksi tidak bisa dihitung.
+Fixture lokal: `node C:/Users/User5/.kadai-refinement/tools/set-local-pin.mjs manager.resto@kadai.asia 111222`
+(PIN `111222` untuk MANAGER Resto — terbukti `POST /api/auth/verify-pin` → 200; PIN salah → 403).
+Cabang verifikasi: `src/lib/rbac/pin.ts` (ADMIN/MANAGER se-tenant, rate limit 10 percobaan/IP/10 menit).
+
+### 6.3 Otorisasi per permintaan API
+
+- Non-GET wajib `Origin` yang host-nya sama dengan `Host` (CSRF proxy), mis. `Origin: http://localhost:3000`.
+- Header wajib menyerupai browser modern (UA Chrome 131). Tanpa itu sebagian endpoint menolak.
+- `TIDAK ADA` `CRON_SECRET` di env lokal → `/api/cron/*` membalas **503 gagal-tertutup** (lihat
+  `src/lib/cron-auth.ts`). Ini disengaja, bukan bug; jangan laporkan sebagai kerusakan.
+- Gerbang tipe usaha: endpoint modul (laundry/kds/tables/catering) **403 "Modul ini tidak tersedia
+  untuk jenis usaha toko Anda"** bila `store.businessType` tidak memuat modul itu — juga bukan bug.
+  Untuk menguji modul vertikal, pakai token tenant yang sesuai (mis. `kasir.laundry@kadai.asia`).
 
 ## 7. Peta modul (ringkas)
 

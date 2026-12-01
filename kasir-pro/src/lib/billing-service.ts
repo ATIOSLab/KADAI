@@ -90,6 +90,12 @@ export async function settleInvoice(opts: {
    * menandai lunas sama dengan menghibahkan selisihnya tanpa jejak.
    */
   paidAmount?: number | null;
+  /**
+   * Aktor (userId) pelunasan — dipakai untuk mencatat snapshot pembalikan
+   * (KD-3) di activity log agar refund dapat memulihkan keadaan persis. Boleh
+   * kosong untuk pelunasan via webhook (tanpa aktor).
+   */
+  actorUserId?: string | null;
 }) {
   const invoice = await prisma.paymentInvoice.findUnique({
     where: { id: opts.invoiceId },
@@ -143,6 +149,11 @@ export async function settleInvoice(opts: {
       where: { storeId: invoice.storeId, status: "ACTIVE" },
       orderBy: { createdAt: "desc" },
     });
+    // Tier Store sebelum SETTLE — bagian snapshot pembalikan (KD-3).
+    const storeBefore = await tx.store.findUnique({
+      where: { id: invoice.storeId },
+      select: { tier: true },
+    });
 
     let subscriptionId: string;
     if (existing) {
@@ -188,6 +199,41 @@ export async function settleInvoice(opts: {
       storeId: invoice.storeId,
       storePhone: invoice.store.phone,
     });
+
+    // Snapshot keadaan sebelum SETTLE agar REFUND dapat membalikkan efek ini
+    // secara persis (KD-3). Dicatat hanya bila ada aktor.
+    if (opts.actorUserId) {
+      await tx.activityLog.create({
+        data: {
+          userId: opts.actorUserId,
+          action: "INVOICE_SETTLED",
+          entity: "PaymentInvoice",
+          entityId: invoice.id,
+          details: {
+            event: "INVOICE_SETTLED",
+            invoiceNumber: invoice.invoiceNumber,
+            storeId: invoice.storeId,
+            tier: invoice.tier,
+            cycle: invoice.cycle,
+            amount: Number(invoice.amount),
+            subscriptionId,
+            reversal: {
+              storeTierBefore: storeBefore?.tier ?? null,
+              subscriptionBefore: existing
+                ? {
+                    id: existing.id,
+                    tier: existing.tier,
+                    cycle: existing.cycle,
+                    status: existing.status,
+                    startedAt: existing.startedAt.toISOString(),
+                    expiresAt: existing.expiresAt?.toISOString() ?? null,
+                  }
+                : null,
+            },
+          },
+        },
+      });
+    }
 
     return { invoiceId: invoice.id, invoiceNumber: invoice.invoiceNumber, subscriptionId };
   });

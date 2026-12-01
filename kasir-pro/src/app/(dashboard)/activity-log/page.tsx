@@ -3,6 +3,8 @@
 import { useState, useEffect, useCallback } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/page-header";
+import { EmptyState } from "@/components/shared/empty-state";
+import { ErrorState } from "@/components/shared/error-state";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { TablePagination } from "@/components/shared/table-pagination";
 import { Card } from "@/components/ui/card";
@@ -42,22 +44,30 @@ const ACTION_OPTIONS = [
   { value: "ALL", label: "Semua Aksi" },
   { value: "SALE_CREATED", label: "Transaksi Dibuat" },
   { value: "SALE_VOIDED", label: "Transaksi Dibatalkan" },
+  { value: "CATERING_PAYMENT", label: "Pembayaran Catering" },
   { value: "SHIFT_CLOSED", label: "Shift Kasir Ditutup" },
   { value: "PRODUCT_CREATED", label: "Produk Ditambahkan" },
   { value: "PRODUCT_UPDATED", label: "Produk Diperbarui" },
   { value: "PRODUCT_DELETED", label: "Produk Dihapus" },
+  { value: "RECIPE_UPDATED", label: "Resep BOM Diperbarui" },
   { value: "BATCH_CREATED", label: "Batch Ditambahkan" },
   { value: "STOCK_ADJUSTED", label: "Stok Disesuaikan" },
+  { value: "STOCK_TRANSFER_CREATED", label: "Transfer Stok Dibuat" },
+  { value: "STOCK_TRANSFER_RECEIVED", label: "Transfer Stok Diterima" },
+  { value: "LAUNDRY_CREATED", label: "Order Laundry Dibuat" },
+  { value: "LAUNDRY_UPDATED", label: "Status Laundry Diperbarui" },
   { value: "USER_CREATED", label: "Pengguna Ditambahkan" },
   { value: "USER_UPDATED", label: "Pengguna Diperbarui" },
   { value: "USER_DELETED", label: "Pengguna Dihapus" },
+  { value: "OUTLET_CREATED", label: "Outlet Ditambahkan" },
 ];
 
 export default function ActivityLogPage() {
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(30);
+  const [pageSize, setPageSize] = useState(25);
   const [actionFilter, setActionFilter] = useState("ALL");
   const [pagination, setPagination] = useState({
     page: 1,
@@ -68,6 +78,7 @@ export default function ActivityLogPage() {
 
   const fetchLogs = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const params = new URLSearchParams();
       params.set("page", String(page));
@@ -82,6 +93,7 @@ export default function ActivityLogPage() {
     } catch (err) {
       const message =
         err instanceof ApiError ? err.message : "Gagal memuat activity log";
+      setLoadError(message);
       toast.error(message);
     } finally {
       setLoading(false);
@@ -100,6 +112,7 @@ export default function ActivityLogPage() {
   return (
     <div className="space-y-6 animate-slide-up">
       <PageHeader
+        eyebrow="Sistem & Multi-Cabang"
         title="Activity Log"
         description="Riwayat semua aktivitas sistem"
         icon={ScrollText}
@@ -137,16 +150,22 @@ export default function ActivityLogPage() {
                 <Skeleton className="h-3 w-28 shrink-0" />
               </div>
             ))
-          ) : logs.length === 0 ? (
-            <div className="p-12 text-center">
-              <ScrollText className="w-12 h-12 text-text-muted mx-auto mb-3" />
-              <p className="font-bold text-text-muted">
-                Belum ada aktivitas
-              </p>
-              <p className="text-sm text-text-muted">
-                Aktivitas akan muncul seiring penggunaan sistem
-              </p>
+          ) : loadError ? (
+            <div className="p-4">
+              <ErrorState message={loadError} onRetry={fetchLogs} />
             </div>
+          ) : logs.length === 0 ? (
+            <EmptyState
+              icon={ScrollText}
+              title={actionFilter !== "ALL" ? "Tidak ada aktivitas yang cocok" : "Belum ada aktivitas"}
+              description={
+                actionFilter !== "ALL"
+                  ? "Coba pilih jenis aksi lain atau reset filter."
+                  : "Aktivitas akan muncul seiring penggunaan sistem."
+              }
+              actionLabel={actionFilter !== "ALL" ? "Reset Filter" : undefined}
+              onAction={actionFilter !== "ALL" ? () => handleFilterChange("ALL") : undefined}
+            />
           ) : (
             logs.map((log) => {
               const actionInfo = getActivityActionStyle(log.action);

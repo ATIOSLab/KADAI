@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Settings2,
   Receipt,
@@ -16,6 +16,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatCard } from "@/components/shared/stat-card";
 import { PageHeader } from "@/components/shared/page-header";
+import { DataTable, type DataTableColumn } from "@/components/shared/data-table";
+import { TableToolbar } from "@/components/shared/table-toolbar";
+import { paginateItems } from "@/lib/pagination";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { StatusBadge, type StatusTone } from "@/components/shared/status-badge";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogBody } from "@/components/ui/dialog";
@@ -88,6 +91,11 @@ export default function PlatformSubscriptionsPage() {
   const [rows, setRows] = useState<SubscriptionRow[]>([]);
   const [invoices, setInvoices] = useState<InvoiceItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const [manageTarget, setManageTarget] = useState<SubscriptionRow | null>(null);
   const [manageForm, setManageForm] = useState({ tier: "PRO_BUSINESS", cycle: "MONTHLY", status: "ACTIVE", expiresAt: "" });
@@ -99,6 +107,8 @@ export default function PlatformSubscriptionsPage() {
   const [settlingId, setSettlingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     try {
       const [subRes, invRes] = await Promise.all([
         apiFetch<{ data: SubscriptionRow[] }>("/api/platform/subscriptions"),
@@ -106,8 +116,8 @@ export default function PlatformSubscriptionsPage() {
       ]);
       setRows(subRes.data || []);
       setInvoices(invRes.data || []);
-    } catch {
-      // halaman hanya untuk SUPER_ADMIN
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Gagal memuat data langganan");
     } finally {
       setLoading(false);
     }
@@ -191,6 +201,131 @@ export default function PlatformSubscriptionsPage() {
 
   const targetInvoices = invoiceTarget ? invoices.filter((i) => i.storeId === invoiceTarget.storeId) : [];
 
+  const filteredRows = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return rows.filter((row) => {
+      const st = row.subscription?.status ?? "NONE";
+      if (statusFilter !== "ALL" && st !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        row.storeName.toLowerCase().includes(q) ||
+        row.businessType.toLowerCase().includes(q) ||
+        (row.subscription?.tier ?? row.storeTier).toLowerCase().includes(q)
+      );
+    });
+  }, [rows, search, statusFilter]);
+
+  const paginatedRows = useMemo(
+    () => paginateItems(filteredRows, page, pageSize),
+    [filteredRows, page, pageSize]
+  );
+
+  const isFiltered = Boolean(search.trim()) || statusFilter !== "ALL";
+  const resetFilters = () => {
+    setSearch("");
+    setStatusFilter("ALL");
+    setPage(1);
+  };
+
+  const subColumns: DataTableColumn<SubscriptionRow>[] = [
+    {
+      id: "storeName",
+      header: "Tenant",
+      sortable: true,
+      sortValue: (r) => r.storeName,
+      cell: (row) => (
+        <div>
+          <p className="flex items-center gap-1.5 font-semibold text-foreground">
+            <Building2 className="h-3.5 w-3.5 shrink-0 text-text-muted" /> {row.storeName}
+          </p>
+          <p className="text-xs text-text-muted">
+            {row.businessType} · {row.userCount} user · {row.outletCount} outlet
+          </p>
+        </div>
+      ),
+    },
+    {
+      id: "tier",
+      header: "Tier / Siklus",
+      sortable: true,
+      sortValue: (r) => r.subscription?.tier ?? r.storeTier,
+      cell: (row) => (
+        <div>
+          <p className="font-medium">
+            {TIER_LABELS[(row.subscription?.tier ?? row.storeTier) as keyof typeof TIER_LABELS] ?? row.storeTier}
+          </p>
+          <p className="text-xs text-text-muted">{row.subscription?.cycle ?? "—"}</p>
+        </div>
+      ),
+    },
+    {
+      id: "status",
+      header: "Status",
+      align: "center",
+      sortable: true,
+      sortValue: (r) => r.subscription?.status ?? "NONE",
+      cell: (row) => (
+        <StatusBadge tone={SUB_STATUS_TONE[row.subscription?.status ?? ""] ?? "neutral"}>
+          {row.subscription?.status ?? "BELUM BERLANGGANAN"}
+        </StatusBadge>
+      ),
+    },
+    {
+      id: "expiresAt",
+      header: "Jatuh Tempo",
+      sortable: true,
+      sortValue: (r) => (r.subscription?.expiresAt ? new Date(r.subscription.expiresAt).getTime() : 0),
+      cell: (row) => (
+        <div>
+          <p className="tabular-nums">{fmtDate(row.subscription?.expiresAt ?? null)}</p>
+          {row.daysRemaining !== null && (
+            <p className={`text-xs tabular-nums ${row.daysRemaining < 0 ? "text-rose-600" : row.daysRemaining <= 30 ? "text-amber-600" : "text-text-muted"}`}>
+              {row.daysRemaining < 0 ? `Lewat ${Math.abs(row.daysRemaining)} hari` : `Sisa ${row.daysRemaining} hari`}
+            </p>
+          )}
+        </div>
+      ),
+    },
+    {
+      id: "pendingInvoiceAmount",
+      header: "Invoice Pending",
+      align: "right",
+      sortable: true,
+      sortValue: (r) => r.pendingInvoiceAmount,
+      cell: (row) =>
+        row.pendingInvoiceCount > 0 ? (
+          <span className="font-semibold text-amber-600 tabular-nums">
+            {row.pendingInvoiceCount} · {fmtIDR(row.pendingInvoiceAmount)}
+          </span>
+        ) : (
+          <span className="text-text-muted">—</span>
+        ),
+    },
+    {
+      id: "actions",
+      header: "Aksi",
+      align: "right",
+      cell: (row) => (
+        <div className="flex justify-end gap-1.5">
+          <Button variant="outline" size="sm" className="min-h-9 gap-1" onClick={() => openManage(row)}>
+            <Settings2 className="h-3.5 w-3.5" /> Kelola
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-h-9 gap-1"
+            onClick={() => {
+              setInvoiceTarget(row);
+              setNewInvoice({ tier: row.subscription?.tier ?? "PRO_BUSINESS", cycle: row.subscription?.cycle ?? "MONTHLY", amount: "" });
+            }}
+          >
+            <Receipt className="h-3.5 w-3.5" /> Invoice
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -200,99 +335,74 @@ export default function PlatformSubscriptionsPage() {
         icon={Receipt}
       />
       <div className="grid gap-4 sm:grid-cols-3">
-        <StatCard title="Langganan Aktif" value={loading ? "—" : activeCount} description={`dari ${rows.length} tenant`} icon={CheckCircle2} badgeVariant="success" />
-        <StatCard title="Jatuh Tempo ≤ 30 Hari" value={loading ? "—" : expiringCount} description="Perlu tindak lanjut billing" icon={CalendarClock} badgeVariant="warning" />
-        <StatCard title="Invoice Pending" value={loading ? "—" : pendingCount} description="Menunggu pelunasan" icon={Receipt} badgeVariant="danger" />
+        <StatCard title="Langganan Aktif" value={loading ? "—" : activeCount} description={`dari ${rows.length} tenant`} icon={CheckCircle2} badgeVariant="success" badge="Aktif" />
+        <StatCard title="Jatuh Tempo ≤ 30 Hari" value={loading ? "—" : expiringCount} description="Perlu tindak lanjut billing" icon={CalendarClock} badgeVariant="warning" badge="Billing" />
+        <StatCard title="Invoice Pending" value={loading ? "—" : pendingCount} description="Menunggu pelunasan" icon={Receipt} badgeVariant={pendingCount > 0 ? "danger" : "success"} badge="Tagihan" />
       </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-sm">Langganan Tenant</CardTitle>
-          <CardDescription>Kelola tier, siklus, status, dan tagihan seluruh tenant KADAI</CardDescription>
+        <CardHeader className="space-y-4">
+          <div>
+            <CardTitle className="text-sm">Langganan Tenant</CardTitle>
+            <CardDescription>Kelola tier, siklus, status, dan tagihan seluruh tenant KADAI</CardDescription>
+          </div>
+          <TableToolbar
+            searchValue={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Cari nama tenant, jenis usaha, atau tier..."
+            activeFilterCount={statusFilter !== "ALL" ? 1 : 0}
+            onResetFilters={resetFilters}
+          >
+            <Select
+              value={statusFilter}
+              onValueChange={(val) => {
+                setStatusFilter(val);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="Filter status langganan" className="h-10 w-[180px]">
+                <SelectValue placeholder="Semua Status" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">Semua Status</SelectItem>
+                <SelectItem value="ACTIVE">Aktif</SelectItem>
+                <SelectItem value="PAST_DUE">Jatuh Tempo (Past Due)</SelectItem>
+                <SelectItem value="EXPIRED">Kedaluwarsa</SelectItem>
+                <SelectItem value="CANCELLED">Dibatalkan</SelectItem>
+              </SelectContent>
+            </Select>
+          </TableToolbar>
         </CardHeader>
         <CardContent>
-          {loading ? (
-            <div className="space-y-2">
-              {[...Array(5)].map((_, i) => (
-                <Skeleton key={i} className="h-12 w-full" />
-              ))}
-            </div>
-          ) : rows.length === 0 ? (
-            <p className="py-10 text-center text-sm text-text-muted">Belum ada tenant terdaftar.</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs uppercase tracking-wide text-text-muted">
-                    <th className="py-2 pr-4">Tenant</th>
-                    <th className="py-2 pr-4">Tier / Siklus</th>
-                    <th className="py-2 pr-4">Status</th>
-                    <th className="py-2 pr-4">Jatuh Tempo</th>
-                    <th className="py-2 pr-4">Invoice Pending</th>
-                    <th className="py-2 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row) => (
-                    <tr key={row.storeId} className="border-b last:border-0">
-                      <td className="py-3 pr-4">
-                        <p className="flex items-center gap-1 font-medium">
-                          <Building2 className="h-3 w-3 text-text-muted" /> {row.storeName}
-                        </p>
-                        <p className="text-xs text-text-muted">
-                          {row.businessType} · {row.userCount} user · {row.outletCount} outlet
-                        </p>
-                      </td>
-                      <td className="py-3 pr-4">
-                        <p>{TIER_LABELS[(row.subscription?.tier ?? row.storeTier) as keyof typeof TIER_LABELS] ?? row.storeTier}</p>
-                        <p className="text-xs text-text-muted">{row.subscription?.cycle ?? "—"}</p>
-                      </td>
-                      <td className="py-3 pr-4">
-                        <StatusBadge tone={SUB_STATUS_TONE[row.subscription?.status ?? ""] ?? "neutral"}>
-                          {row.subscription?.status ?? "BELUM BERLANGGANAN"}
-                        </StatusBadge>
-                      </td>
-                      <td className="py-3 pr-4">
-                        <p>{fmtDate(row.subscription?.expiresAt ?? null)}</p>
-                        {row.daysRemaining !== null && (
-                          <p className={`text-xs ${row.daysRemaining < 0 ? "text-rose-600" : row.daysRemaining <= 30 ? "text-amber-600" : "text-text-muted"}`}>
-                            {row.daysRemaining < 0 ? `Lewat ${Math.abs(row.daysRemaining)} hari` : `Sisa ${row.daysRemaining} hari`}
-                          </p>
-                        )}
-                      </td>
-                      <td className="py-3 pr-4">
-                        {row.pendingInvoiceCount > 0 ? (
-                          <span className="font-semibold text-amber-600">
-                            {row.pendingInvoiceCount} · {fmtIDR(row.pendingInvoiceAmount)}
-                          </span>
-                        ) : (
-                          "—"
-                        )}
-                      </td>
-                      <td className="py-3 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="sm" className="gap-1" onClick={() => openManage(row)}>
-                            <Settings2 className="h-3.5 w-3.5" /> Kelola
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="gap-1"
-                            onClick={() => {
-                              setInvoiceTarget(row);
-                              setNewInvoice({ tier: row.subscription?.tier ?? "PRO_BUSINESS", cycle: row.subscription?.cycle ?? "MONTHLY", amount: "" });
-                            }}
-                          >
-                            <Receipt className="h-3.5 w-3.5" /> Invoice
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          <DataTable
+            data={paginatedRows.data}
+            columns={subColumns}
+            rowKey={(r) => r.storeId}
+            loading={loading}
+            error={loadError}
+            onRetry={load}
+            emptyIcon={Receipt}
+            emptyTitle="Belum ada tenant terdaftar"
+            emptyDescription="Tenant baru akan otomatis tampil di daftar langganan & billing."
+            isFiltered={isFiltered}
+            onResetFilters={resetFilters}
+            minWidthClassName="min-w-[780px]"
+            pagination={{
+              page: paginatedRows.pagination.page,
+              pageSize: paginatedRows.pagination.limit,
+              totalItems: paginatedRows.pagination.total,
+              totalPages: paginatedRows.pagination.totalPages,
+              itemLabel: "tenant",
+              onPageChange: setPage,
+              onPageSizeChange: (nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              },
+            }}
+          />
         </CardContent>
       </Card>
 

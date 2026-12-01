@@ -15,6 +15,7 @@ import { withUniqueNumberRetry } from "@/lib/unique-number-retry";
 import { withWriteConflictRetry } from "@/lib/write-conflict-retry";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import { checkFeature } from "@/lib/plan-limits";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
 import { formatInTimeZone } from "date-fns-tz";
 import { resolveBusinessTimezone } from "@/lib/business-timezone";
 
@@ -110,19 +111,24 @@ export async function POST(request: NextRequest) {
     if (!featureCheck.allowed) {
       return jsonError(featureCheck.message, 403);
     }
+    const capCheck = await requireTenantCapability(scope.storeId, "stockTransfer");
+    if (!capCheck.allowed) {
+      return jsonError(capCheck.message, 403, undefined, capCheck.code);
+    }
 
     const body = await request.json();
     const validated = createTransferSchema.parse(body);
 
-    // Kedua cabang wajib milik tenant pemanggil
+    // Kedua cabang wajib aktif & milik tenant pemanggil
     const ownedOutlets = await prisma.outlet.count({
       where: {
         storeId: scope.storeId,
+        isActive: true,
         id: { in: [validated.sourceOutletId, validated.destinationOutletId] },
       },
     });
     if (ownedOutlets !== 2) {
-      return jsonError("Cabang asal/tujuan bukan milik tenant Anda", 403);
+      return jsonError("Cabang asal/tujuan tidak aktif atau bukan milik tenant Anda", 403);
     }
 
     // Produk yang dimutasi wajib milik tenant pemanggil
@@ -340,7 +346,7 @@ export async function PUT(request: NextRequest) {
               : new Decimal(0);
           }
 
-          const destBatchNumber = `TRF-${transfer.transferNumber}-${item.product.sku}`;
+          const destBatchNumber = `TRF-${transfer.transferNumber}-${item.product.sku}-${item.id.slice(-4)}`;
           await tx.productBatch.create({
             data: {
               batchNumber: destBatchNumber,
@@ -407,9 +413,30 @@ export async function PUT(request: NextRequest) {
     }
 
     if (validated.action === "CANCEL") {
-      await prisma.stockTransfer.update({
-        where: { id: validated.id },
+      // Klaim atomik: pembatalan tidak boleh menimpa transfer yang baru saja RECEIVED
+      const cancelClaim = await prisma.stockTransfer.updateMany({
+        where: { id: validated.id, status: { in: ["IN_TRANSIT", "DRAFT"] } },
         data: { status: "CANCELLED" },
+      });
+      if (cancelClaim.count !== 1) {
+        return jsonError(
+          `Transfer ${transfer.transferNumber} sudah diproses sebelumnya dan tidak dapat dibatalkan`,
+          409,
+          undefined,
+          "TRANSFER_ALREADY_FINALIZED"
+        );
+      }
+      await prisma.activityLog.create({
+        data: {
+          action: "STOCK_TRANSFERRED",
+          entity: "StockTransfer",
+          entityId: transfer.id,
+          userId: sessionUser.id,
+          details: {
+            status: "CANCELLED",
+            transferNumber: transfer.transferNumber,
+          },
+        },
       });
       return jsonOk(null, `Transfer ${transfer.transferNumber} dibatalkan`);
     }

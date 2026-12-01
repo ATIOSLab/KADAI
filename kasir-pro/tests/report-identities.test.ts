@@ -11,21 +11,24 @@ const taxSummary = read("src/app/api/finance/tax-summary/route.ts");
 const dashboard = read("src/lib/dashboard.ts");
 const salesRoute = read("src/app/api/sales/route.ts");
 
-test("laporan menurunkan laba kotor dari omzet neto, bukan menjumlah kolom", () => {
-  // totalProfit = netRevenue - totalHpp membuat identitas laporan selalu
-  // berlaku; menjumlah Sale.grossProfit menyisakan selisih pembulatan.
-  assert.match(reporting, /const totalProfit = netRevenue - totalHpp;/);
-  assert.match(reporting, /const profit = netRevenue - hpp;/);
+test("laporan memakai helper laba kotor kanonik, bukan rumus sendiri", () => {
+  // Satu helper kanonik (calculateGrossProfit/calculateNetRevenue) dipakai KPI
+  // maupun grafik; salinan rumus dihapus agar identitas laporan selalu berlaku.
+  assert.match(reporting, /calculateGrossProfit\(sale, sale\.totalCost\)/);
+  assert.match(reporting, /calculateNetRevenue\(/);
+  assert.doesNotMatch(reporting, /netRevenue - totalHpp/);
+  assert.doesNotMatch(reporting, /netRevenue - hpp/);
   assert.doesNotMatch(reporting, /_sum\.grossProfit/);
 });
 
-test("rekap pajak dan dashboard memakai identitas yang sama", () => {
-  assert.match(taxSummary, /const profit = Number\(sale\.totalAmount\) - tax - hpp;/);
-  assert.match(dashboard, /const saleProfit = saleRevenue - Number\(sale\.taxAmount\) - saleCost;/);
+test("rekap pajak dan dashboard memakai helper kanonik yang sama", () => {
+  assert.match(taxSummary, /calculateGrossProfit\(sale, hpp\)/);
+  assert.match(dashboard, /calculateGrossProfit\(sale, saleCost\)/);
 });
 
-test("pembulatan tunai ikut dihitung sebagai bagian laba kotor", () => {
-  assert.match(salesRoute, /\.add\(roundingAmount\)\s*\.sub\(totalCost\)/);
+test("penyimpanan penjualan memakai helper laba kotor kanonik", () => {
+  // Helper kanonik memuat pembulatan tunai dan mengeluarkan PB1 (mode inklusif).
+  assert.match(salesRoute, /const grossProfit = calculateGrossProfit\(totals, totalCost\);/);
 });
 
 test("contoh transaksi nyata: laba kotor + HPP = omzet neto", () => {

@@ -79,6 +79,12 @@ function recalculateItems(items: Omit<CartItem, "subtotal">[]): CartItem[] {
   return items.map((item) => buildCartItem(item, items));
 }
 
+function clampDiscountToItems(items: CartItem[], discountTotal: number): number {
+  const nextSubtotal = items.reduce((sum, item) => sum + item.subtotal, 0);
+  if (nextSubtotal <= 0) return 0;
+  return Math.max(0, Math.min(discountTotal, Math.floor(nextSubtotal)));
+}
+
 export const useCart = create<CartStore>()(
   persist(
     (set, get) => ({
@@ -117,31 +123,39 @@ export const useCart = create<CartStore>()(
   },
 
   removeItem: (lineId) => {
-    set((state) => ({
-      items: recalculateItems(
+    set((state) => {
+      const nextItems = recalculateItems(
         state.items.filter((item) => item.lineId !== lineId)
-      ),
-    }));
+      );
+      return {
+        items: nextItems,
+        discountTotal: clampDiscountToItems(nextItems, state.discountTotal),
+      };
+    });
   },
 
   updateQuantity: (lineId, quantity) => {
-    set((state) => ({
-      items: recalculateItems(
+    set((state) => {
+      const nextItems = recalculateItems(
         state.items.map((item) =>
           item.lineId === lineId
             ? {
-              ...item,
+                ...item,
                 quantity: Math.max(1, quantity),
               }
             : item
         )
-      ),
-    }));
+      );
+      return {
+        items: nextItems,
+        discountTotal: clampDiscountToItems(nextItems, state.discountTotal),
+      };
+    });
   },
 
   updateDiscount: (lineId, discount) => {
-    set((state) => ({
-      items: recalculateItems(
+    set((state) => {
+      const nextItems = recalculateItems(
         state.items.map((item) =>
           item.lineId === lineId
             ? {
@@ -150,8 +164,12 @@ export const useCart = create<CartStore>()(
               }
             : item
         )
-      ),
-    }));
+      );
+      return {
+        items: nextItems,
+        discountTotal: clampDiscountToItems(nextItems, state.discountTotal),
+      };
+    });
   },
 
   updateSelectedBatch: (lineId, selectedBatchId) => {

@@ -174,9 +174,15 @@ export function ProductSearch({
     });
   };
 
-  const handleSearchKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
-    if (event.key === "Enter" && filteredProducts.length === 1) {
-      event.preventDefault();
+  const handleSearchKeyDown = async (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== "Enter") return;
+    const query = search.trim();
+    if (!query) return;
+
+    event.preventDefault();
+
+    // If debounce already settled and matched exactly 1 product, add immediately
+    if (!loading && query === debouncedSearch.trim() && filteredProducts.length === 1) {
       const matched = filteredProducts[0];
       if (matched.displayStock > 0) {
         handleAddToCart(matched, matched.displayStock);
@@ -185,6 +191,46 @@ export function ProductSearch({
         soundEffects.playWarningBuzz();
         toast.error(`Stok ${matched.name} telah habis`);
       }
+      return;
+    }
+
+    // Hardware barcode scanner: Enter arrives faster than the 300ms debounce,
+    // so run an immediate exact barcode/SKU lookup against the backend.
+    try {
+      const params = new URLSearchParams({ search: query, limit: "10" });
+      if (outletId) params.set("outletId", outletId);
+      const res = await apiFetch<{ data: ProductWithStock[] }>(`/api/products?${params.toString()}`);
+      const list = res.data || [];
+      const exact =
+        list.find(
+          (p) =>
+            (p.barcode && p.barcode.toLowerCase() === query.toLowerCase()) ||
+            p.sku.toLowerCase() === query.toLowerCase()
+        ) ?? (list.length === 1 ? list[0] : null);
+
+      if (!exact) {
+        setProducts(list);
+        setDebouncedSearch(query);
+        if (list.length === 0) {
+          soundEffects.playWarningBuzz();
+          toast.error(`Produk/barcode "${query}" tidak ditemukan`);
+        }
+        return;
+      }
+
+      const relatedCartItems = cartItems.filter((item) => item.productId === exact.id);
+      const remaining = getRemainingPricingBatches(exact.pricingBatches, relatedCartItems);
+      const remainingStock = remaining.reduce((sum, b) => sum + b.remainingQty, 0);
+      if (remainingStock > 0 && exact.currentSellingPrice) {
+        handleAddToCart(exact, remainingStock);
+        setSearch("");
+      } else {
+        soundEffects.playWarningBuzz();
+        toast.error(`Stok ${exact.name} telah habis`);
+      }
+    } catch {
+      soundEffects.playWarningBuzz();
+      toast.error("Gagal mencari barcode produk");
     }
   };
 
@@ -205,9 +251,12 @@ export function ProductSearch({
         </div>
         <div className="flex gap-1 neo-border rounded-lg p-0.5">
           <button
+            type="button"
             onClick={() => setViewMode("grid")}
+            aria-label="Tampilan kisi"
+            aria-pressed={viewMode === "grid"}
             className={cn(
-              "p-2 rounded-md transition-colors",
+              "p-2 rounded-md transition-colors min-h-10 min-w-10",
               viewMode === "grid"
                 ? "bg-accent-primary text-white"
                 : "hover:bg-bg-main"
@@ -216,9 +265,12 @@ export function ProductSearch({
             <Grid3X3 className="w-4 h-4" />
           </button>
           <button
+            type="button"
             onClick={() => setViewMode("list")}
+            aria-label="Tampilan daftar"
+            aria-pressed={viewMode === "list"}
             className={cn(
-              "p-2 rounded-md transition-colors",
+              "p-2 rounded-md transition-colors min-h-10 min-w-10",
               viewMode === "list"
                 ? "bg-accent-primary text-white"
                 : "hover:bg-bg-main"
@@ -233,7 +285,7 @@ export function ProductSearch({
         <button
           onClick={() => setActiveCategory(null)}
           className={cn(
-            "neo-badge whitespace-nowrap transition-all",
+            "neo-badge whitespace-nowrap transition-all inline-flex items-center min-h-10",
             !activeCategory
               ? "bg-accent-primary text-white border-border-default"
               : "bg-bg-card text-text-secondary border-border-default hover:bg-bg-main"
@@ -250,7 +302,7 @@ export function ProductSearch({
               )
             }
             className={cn(
-              "neo-badge whitespace-nowrap transition-all",
+              "neo-badge whitespace-nowrap transition-all inline-flex items-center min-h-10",
               activeCategory === category.id
                 ? "text-white border-border-default"
                 : "bg-bg-card text-text-secondary border-border-default hover:bg-bg-main"

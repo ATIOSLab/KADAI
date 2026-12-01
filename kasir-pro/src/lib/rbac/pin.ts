@@ -5,8 +5,9 @@ import { checkRateLimit } from "@/lib/security";
 export async function verifySupervisorPin(
   pin: string,
   clientIp?: string,
-  /** Tenant pemanggil. Tanpa ini PIN supervisor tenant lain ikut berlaku. */
-  storeId?: string | null
+  /** Tenant pemanggil (wajib, fail-closed). Tanpa ini PIN supervisor tenant lain ikut berlaku. */
+  storeId?: string | null,
+  actorUserId?: string | null
 ): Promise<{
   valid: boolean;
   supervisor?: { id: string; name: string; role: string };
@@ -16,26 +17,40 @@ export async function verifySupervisorPin(
     return { valid: false, error: "PIN harus berupa 6-8 digit angka" };
   }
 
-  // A07: Rate limit PIN attempts — prevent brute force
-  const rateLimitKey = `pin:${clientIp || "unknown"}`;
-  const rateLimit = checkRateLimit(rateLimitKey, 10, 10 * 60 * 1000, 30 * 60 * 1000);
-  if (!rateLimit.allowed) {
+  if (!storeId || !storeId.trim()) {
+    return { valid: false, error: "Tenant tidak valid untuk verifikasi PIN" };
+  }
+
+  // A07: Rate limit PIN attempts — per IP dan per (tenant, actor) agar rotasi X-Forwarded-For tidak bisa bypass
+  const ipLimitKey = `pin:${clientIp || "unknown"}`;
+  const ipRateLimit = checkRateLimit(ipLimitKey, 10, 10 * 60 * 1000, 30 * 60 * 1000);
+  if (!ipRateLimit.allowed) {
     return {
       valid: false,
-      error: rateLimit.locked
-        ? `Terlalu banyak percobaan PIN. Coba lagi dalam ${Math.ceil(rateLimit.retryAfterSeconds / 60)} menit.`
+      error: ipRateLimit.locked
+        ? `Terlalu banyak percobaan PIN. Coba lagi dalam ${Math.ceil(ipRateLimit.retryAfterSeconds / 60)} menit.`
         : "Terlalu banyak percobaan PIN.",
     };
   }
+  if (actorUserId) {
+    const userLimitKey = `pin:user:${storeId}:${actorUserId}`;
+    const userRateLimit = checkRateLimit(userLimitKey, 10, 10 * 60 * 1000, 30 * 60 * 1000);
+    if (!userRateLimit.allowed) {
+      return {
+        valid: false,
+        error: userRateLimit.locked
+          ? `Terlalu banyak percobaan PIN. Coba lagi dalam ${Math.ceil(userRateLimit.retryAfterSeconds / 60)} menit.`
+          : "Terlalu banyak percobaan PIN.",
+      };
+    }
+  }
 
-  // Find all active managers and admins
+  // Find all active managers and admins strictly within the caller's tenant
   const supervisors = await prisma.user.findMany({
     where: {
       role: { in: ["ADMIN", "MANAGER"] },
       isActive: true,
-      // Isolasi tenant: supervisor toko lain tidak boleh mengesahkan transaksi
-      // tenant ini (PIN-nya akan lolos bila daftar supervisor global).
-      ...(storeId ? { storeId } : {}),
+      storeId,
     },
     select: {
       id: true,

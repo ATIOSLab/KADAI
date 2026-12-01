@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Truck,
   Plus,
-  Search,
   Phone,
   Mail,
   MapPin,
@@ -12,11 +11,18 @@ import {
   Edit2,
   Building2,
 } from "lucide-react";
+import { PageHeader } from "@/components/shared/page-header";
+import { TableToolbar } from "@/components/shared/table-toolbar";
+import { TablePagination } from "@/components/shared/table-pagination";
+import { EmptyState } from "@/components/shared/empty-state";
+import { ErrorState } from "@/components/shared/error-state";
+import { paginateItems } from "@/lib/pagination";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -25,6 +31,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { apiFetch, ApiError } from "@/lib/api";
 import { CardGridSkeleton } from "@/components/shared/loading-skeleton";
 
 interface SupplierItem {
@@ -42,7 +49,11 @@ interface SupplierItem {
 export default function SuppliersPage() {
   const [suppliers, setSuppliers] = useState<SupplierItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingSupplier, setEditingSupplier] = useState<SupplierItem | null>(null);
 
@@ -54,28 +65,41 @@ export default function SuppliersPage() {
     address: "",
   });
 
-  const fetchSuppliers = async () => {
+  const fetchSuppliers = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       // includeInactive=1: pemasok nonaktif tetap tampil (dengan badge) supaya
       // bisa diaktifkan kembali; tanpa ini barisnya hilang dari layar selamanya.
-      const res = await fetch(
+      const data = await apiFetch<{ data: any[] }>(
         `/api/suppliers?search=${encodeURIComponent(search)}&includeInactive=1`
       );
-      const data = await res.json();
-      if (res.ok) {
-        setSuppliers(data.data || []);
-      }
-    } catch {
-      toast.error("Gagal memuat data pemasok");
+      setSuppliers(data.data || []);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Gagal memuat data pemasok";
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
-  };
+  }, [search]);
 
   useEffect(() => {
     fetchSuppliers();
-  }, [search]);
+  }, [fetchSuppliers]);
+
+  const filteredSuppliers = useMemo(() => {
+    return suppliers.filter((s) => {
+      if (statusFilter === "ACTIVE" && !s.isActive) return false;
+      if (statusFilter === "INACTIVE" && s.isActive) return false;
+      return true;
+    });
+  }, [suppliers, statusFilter]);
+
+  const paginatedSuppliers = useMemo(
+    () => paginateItems(filteredSuppliers, page, pageSize),
+    [filteredSuppliers, page, pageSize]
+  );
 
   const handleOpenAdd = () => {
     setEditingSupplier(null);
@@ -108,142 +132,185 @@ export default function SuppliersPage() {
         ? { id: editingSupplier.id, ...formData }
         : formData;
 
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Gagal menyimpan pemasok");
+      await apiFetch(url, { method, body });
 
       toast.success(editingSupplier ? "Data pemasok berhasil diperbarui" : "Pemasok baru berhasil ditambahkan");
       setIsDialogOpen(false);
       fetchSuppliers();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Gagal menyimpan pemasok");
     }
   };
 
   const handleToggleStatus = async (sup: SupplierItem) => {
     try {
-      const res = await fetch("/api/suppliers", {
+      await apiFetch("/api/suppliers", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: sup.id, isActive: !sup.isActive }),
+        body: { id: sup.id, isActive: !sup.isActive },
       });
-      if (res.ok) {
-        toast.success(`Status pemasok berhasil diubah`);
-        fetchSuppliers();
-      }
-    } catch {
-      toast.error("Gagal mengubah status");
+      toast.success(`Status pemasok berhasil diubah`);
+      fetchSuppliers();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Gagal mengubah status");
     }
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-slate-900 flex items-center gap-2">
-            <Truck className="size-6 text-primary" />
-            Manajemen Pemasok & Vendor
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Kelola data vendor, histori pengiriman batch persediaan, dan kontak pembelian.
-          </p>
-        </div>
-
+    <div className="space-y-6 animate-slide-up">
+      <PageHeader
+        eyebrow="Katalog & Rantai Pasok"
+        title="Manajemen Pemasok & Vendor"
+        description="Kelola data vendor, histori pengiriman batch persediaan, dan kontak pembelian."
+        icon={Truck}
+      >
         <Button onClick={handleOpenAdd} className="shadow-sm">
           <Plus className="size-4 mr-2" /> Tambah Pemasok
         </Button>
-      </div>
+      </PageHeader>
 
       {/* Filter & Search */}
-      <div className="flex items-center gap-3">
-        <div className="relative flex-1 max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-          <Input
-            placeholder="Cari pemasok, telepon, email..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 bg-card"
-          />
+      <TableToolbar
+        searchValue={search}
+        onSearchChange={(val) => {
+          setSearch(val);
+          setPage(1);
+        }}
+        searchPlaceholder="Cari pemasok, telepon, email..."
+        activeFilterCount={statusFilter !== "ALL" ? 1 : 0}
+        onResetFilters={() => {
+          setSearch("");
+          setStatusFilter("ALL");
+          setPage(1);
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(["ALL", "ACTIVE", "INACTIVE"] as const).map((st) => (
+            <Button
+              key={st}
+              type="button"
+              size="sm"
+              variant={statusFilter === st ? "default" : "outline"}
+              className="min-h-9 text-xs"
+              onClick={() => {
+                setStatusFilter(st);
+                setPage(1);
+              }}
+            >
+              {st === "ALL" ? "Semua" : st === "ACTIVE" ? "Aktif" : "Nonaktif"}
+            </Button>
+          ))}
         </div>
-      </div>
+      </TableToolbar>
 
       {/* Supplier Grid / List */}
       {loading ? (
         <CardGridSkeleton count={3} />
-      ) : suppliers.length === 0 ? (
-        <Card className="p-12 text-center space-y-3 bg-card border-border">
-          <Building2 className="size-12 mx-auto text-muted-foreground opacity-40" />
-          <h3 className="font-bold text-base text-slate-800">Belum Ada Pemasok Terdaftar</h3>
-          <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-            Daftarkan vendor bahan baku atau distributor barang ritel Anda untuk memudahkan pelacakan batch FIFO.
-          </p>
-          <Button onClick={handleOpenAdd} variant="outline" size="sm">
-            <Plus className="size-3.5 mr-1.5" /> Tambah Sekarang
-          </Button>
+      ) : loadError ? (
+        <ErrorState message={loadError} onRetry={fetchSuppliers} />
+      ) : filteredSuppliers.length === 0 ? (
+        <Card className="bg-card border-border">
+          <EmptyState
+            icon={Building2}
+            title={
+              search.trim() || statusFilter !== "ALL"
+                ? "Tidak Ada Pemasok yang Cocok"
+                : "Belum Ada Pemasok Terdaftar"
+            }
+            description={
+              search.trim() || statusFilter !== "ALL"
+                ? "Coba ubah kata kunci pencarian atau reset filter status."
+                : "Daftarkan vendor bahan baku atau distributor barang ritel Anda untuk memudahkan pelacakan batch FIFO."
+            }
+            actionLabel={
+              search.trim() || statusFilter !== "ALL" ? "Reset Filter" : "Tambah Sekarang"
+            }
+            onAction={
+              search.trim() || statusFilter !== "ALL"
+                ? () => {
+                    setSearch("");
+                    setStatusFilter("ALL");
+                    setPage(1);
+                  }
+                : handleOpenAdd
+            }
+          />
         </Card>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {suppliers.map((sup) => (
-            <Card key={sup.id} className="border border-border bg-card hover:shadow-sm transition-shadow">
-              <CardHeader className="pb-3 flex flex-row items-start justify-between space-y-0">
-                <div>
-                  <CardTitle className="text-base font-bold text-slate-900">{sup.name}</CardTitle>
-                  <span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
-                    <PackageCheck className="size-3.5 text-emerald-600" />
-                    {sup._count?.batches || 0} Batch Pasokan Tercatat
-                  </span>
-                </div>
-                <Badge variant={sup.isActive ? "default" : "secondary"}>
-                  {sup.isActive ? "Aktif" : "Nonaktif"}
-                </Badge>
-              </CardHeader>
-              <CardContent className="space-y-3 text-xs text-slate-600">
-                {sup.phone && (
-                  <div className="flex items-center gap-2">
-                    <Phone className="size-3.5 text-muted-foreground" />
-                    <span>{sup.phone}</span>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {paginatedSuppliers.data.map((sup) => (
+              <Card key={sup.id} className="border border-border bg-card hover:shadow-sm transition-shadow">
+                <CardHeader className="pb-3 flex flex-row items-start justify-between space-y-0 gap-2">
+                  <div className="min-w-0">
+                    <CardTitle className="text-base font-bold text-foreground truncate">{sup.name}</CardTitle>
+                    <span className="text-xs text-muted-foreground flex items-center gap-1 mt-0.5">
+                      <PackageCheck className="size-3.5 text-emerald-600 shrink-0" />
+                      {sup._count?.batches || 0} Batch Pasokan Tercatat
+                    </span>
                   </div>
-                )}
-                {sup.email && (
-                  <div className="flex items-center gap-2">
-                    <Mail className="size-3.5 text-muted-foreground" />
-                    <span>{sup.email}</span>
-                  </div>
-                )}
-                {sup.address && (
-                  <div className="flex items-center gap-2">
-                    <MapPin className="size-3.5 text-muted-foreground" />
-                    <span className="line-clamp-2">{sup.address}</span>
-                  </div>
-                )}
+                  <Badge variant={sup.isActive ? "success" : "muted"} className="shrink-0">
+                    {sup.isActive ? "Aktif" : "Nonaktif"}
+                  </Badge>
+                </CardHeader>
+                <CardContent className="space-y-3 text-xs text-muted-foreground">
+                  {sup.phone && (
+                    <div className="flex items-center gap-2">
+                      <Phone className="size-3.5 shrink-0" />
+                      <span>{sup.phone}</span>
+                    </div>
+                  )}
+                  {sup.email && (
+                    <div className="flex items-center gap-2">
+                      <Mail className="size-3.5 shrink-0" />
+                      <span className="truncate">{sup.email}</span>
+                    </div>
+                  )}
+                  {sup.address && (
+                    <div className="flex items-center gap-2">
+                      <MapPin className="size-3.5 shrink-0" />
+                      <span className="line-clamp-2">{sup.address}</span>
+                    </div>
+                  )}
 
-                <div className="pt-3 border-t border-border flex items-center justify-between">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-xs h-8 text-slate-600 hover:text-slate-900"
-                    onClick={() => handleOpenEdit(sup)}
-                  >
-                    <Edit2 className="size-3.5 mr-1" /> Ubah Data
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    className={`text-xs h-8 ${sup.isActive ? "text-rose-600" : "text-emerald-600"}`}
-                    onClick={() => handleToggleStatus(sup)}
-                  >
-                    {sup.isActive ? "Nonaktifkan" : "Aktifkan"}
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                  <div className="pt-3 border-t border-border flex items-center justify-between gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs min-h-9"
+                      onClick={() => handleOpenEdit(sup)}
+                    >
+                      <Edit2 className="size-3.5" /> Ubah Data
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={`text-xs min-h-9 ${
+                        sup.isActive
+                          ? "text-rose-600 border-rose-200 hover:bg-rose-50"
+                          : "text-emerald-600 border-emerald-200 hover:bg-emerald-50"
+                      }`}
+                      onClick={() => handleToggleStatus(sup)}
+                    >
+                      {sup.isActive ? "Nonaktifkan" : "Aktifkan"}
+                    </Button>
+                  </div>
+                </CardContent>
+              </Card>
+            ))}
+          </div>
+
+          <TablePagination
+            page={paginatedSuppliers.pagination.page}
+            pageSize={paginatedSuppliers.pagination.limit}
+            totalItems={paginatedSuppliers.pagination.total}
+            totalPages={paginatedSuppliers.pagination.totalPages}
+            itemLabel="pemasok"
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
         </div>
       )}
 
@@ -255,44 +322,46 @@ export default function SuppliersPage() {
               {editingSupplier ? "Perbarui Data Pemasok" : "Tambah Pemasok Baru"}
             </DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-4 pt-2">
-            <div className="space-y-1.5">
-              <Label>Nama Pemasok / Perusahaan *</Label>
-              <Input
-                placeholder="Contoh: PT Sumber Pangan Makmur"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                required
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+          <form onSubmit={handleSubmit} className="flex flex-col overflow-hidden">
+            <DialogBody className="space-y-4">
               <div className="space-y-1.5">
-                <Label>Nomor Telepon / WA</Label>
+                <Label>Nama Pemasok / Perusahaan *</Label>
                 <Input
-                  placeholder="08123456789"
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  placeholder="Contoh: PT Sumber Pangan Makmur"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  required
                 />
               </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label>Nomor Telepon / WA</Label>
+                  <Input
+                    placeholder="08123456789"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label>Email</Label>
+                  <Input
+                    type="email"
+                    placeholder="order@supplier.com"
+                    value={formData.email}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  />
+                </div>
+              </div>
               <div className="space-y-1.5">
-                <Label>Email</Label>
+                <Label>Alamat Lengkap</Label>
                 <Input
-                  type="email"
-                  placeholder="order@supplier.com"
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                  placeholder="Jl. Pergudangan No. 8, Jakarta Barat"
+                  value={formData.address}
+                  onChange={(e) => setFormData({ ...formData, address: e.target.value })}
                 />
               </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Alamat Lengkap</Label>
-              <Input
-                placeholder="Jl. Pergudangan No. 8, Jakarta Barat"
-                value={formData.address}
-                onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-              />
-            </div>
-            <DialogFooter className="pt-2">
+            </DialogBody>
+            <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
                 Batal
               </Button>

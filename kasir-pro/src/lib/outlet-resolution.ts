@@ -14,9 +14,18 @@ export async function resolveDefaultOutletId(
 ): Promise<string | null> {
   const user = await db.user.findUnique({
     where: { id: input.userId },
-    select: { outletId: true },
+    select: {
+      outletId: true,
+      outlet: { select: { id: true, isActive: true, storeId: true } },
+    },
   });
-  if (user?.outletId) return user.outletId;
+  if (
+    user?.outletId &&
+    user.outlet?.isActive &&
+    user.outlet.storeId === input.storeId
+  ) {
+    return user.outletId;
+  }
 
   const mainOutlet = await db.outlet.findFirst({
     where: { isMain: true, isActive: true, storeId: input.storeId },

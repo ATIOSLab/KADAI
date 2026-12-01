@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionUserFromRequest } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
+import { getTenantCapabilities } from "@/lib/tenant-capabilities";
 
 export async function GET(request: NextRequest) {
   const sessionUser = getSessionUserFromRequest(request);
@@ -9,16 +10,27 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  // Ambil tipe usaha store aktif untuk adaptasi modular dashboard
-  const store = await prisma.store.findFirst({
-    where: sessionUser.storeId ? { id: sessionUser.storeId } : undefined,
-    select: {
-      id: true,
-      businessType: true,
-      tier: true,
-      name: true,
-    },
-  });
+  // Ambil tipe usaha store aktif untuk adaptasi modular dashboard.
+  // SEC-010-02: JANGAN memakai findFirst tanpa filter. Bila sesi tidak terikat
+  // tenant (mis. SUPER_ADMIN tanpa storeId), jangan pernah mengambil store tenant
+  // mana pun — kembalikan store null.
+  const store = sessionUser.storeId
+    ? await prisma.store.findUnique({
+        where: { id: sessionUser.storeId },
+        select: {
+          id: true,
+          businessType: true,
+          tier: true,
+          name: true,
+          taxType: true,
+          taxRate: true,
+        },
+      })
+    : null;
+
+  const capabilities = sessionUser.storeId
+    ? await getTenantCapabilities(sessionUser.storeId)
+    : undefined;
 
   // Cabang tempat pengguna bertugas: dipakai layar kasir untuk menampilkan
   // stok & harga cabang tersebut, bukan gabungan semua cabang.
@@ -27,34 +39,30 @@ export async function GET(request: NextRequest) {
     select: { outletId: true },
   });
 
-  // Deteksi vertikal adaptif berbasis akun demo/profil pengguna
-  let activeBusinessType: string = store?.businessType ?? "FNB_CAFE";
-  const emailLower = sessionUser.email.toLowerCase();
-
-  if (emailLower.includes("bangunan") || emailLower.includes("material")) {
-    activeBusinessType = "BUILDING_SUPPLY";
-  } else if (emailLower.includes("apotek") || emailLower.includes("farmasi") || emailLower.includes("medika")) {
-    activeBusinessType = "PHARMACY";
-  } else if (emailLower.includes("sembako") || emailLower.includes("grosir") || emailLower.includes("retail")) {
-    activeBusinessType = "RETAIL";
-  } else if (emailLower.includes("barber") || emailLower.includes("laundry") || emailLower.includes("service") || emailLower.includes("klinik")) {
-    activeBusinessType = "SERVICE";
-  } else if (emailLower.includes("resto")) {
-    activeBusinessType = "FNB_RESTAURANT";
-  } else if (emailLower.includes("bakso") || emailLower.includes("warung")) {
-    activeBusinessType = "FNB_WARUNG";
-  } else if (emailLower.includes("cafe") || emailLower.includes("kopi")) {
-    activeBusinessType = "FNB_CAFE";
-  }
+  // Sumber kebenaran vertikal adalah store.businessType di DB (identik dengan proxy.ts).
+  // Heuristik substring email lama dihapus karena meng-override tenant produksi
+  // dan salah memetakan "laundry" menjadi "SERVICE".
+  const activeBusinessType: string | null = store?.businessType ?? null;
 
   return NextResponse.json({
     data: {
       ...sessionUser,
       businessType: activeBusinessType,
-      storeTier: store?.tier ?? "PRO_BUSINESS",
-      storeName: sessionUser.storeName ?? store?.name ?? "KADAI Store",
-      storeId: sessionUser.storeId ?? store?.id,
+      storeTier: store?.tier ?? null,
+      storeName: sessionUser.storeName ?? store?.name ?? null,
+      storeId: sessionUser.storeId ?? null,
       outletId: dbUser?.outletId ?? null,
+      capabilities,
+      store: store
+        ? {
+            id: store.id,
+            name: store.name,
+            tier: store.tier,
+            businessType: store.businessType,
+            taxType: store.taxType,
+            taxRate: Number(store.taxRate),
+          }
+        : null,
     },
   });
 }

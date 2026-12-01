@@ -33,16 +33,46 @@ export async function PATCH(
     const body = await request.json();
     const validated = updatePartnerSchema.parse(body);
 
-    // Jika ada perintah payout komisi
+    // Jika ada perintah payout komisi manual: catat payout DAN majukan
+    // commissionPaid pada lead terkait dalam satu transaksi agar batch bulanan
+    // tidak mencairkan komisi yang sama dua kali.
     if (validated.payoutAmount) {
-      const payout = await prisma.referralPayout.create({
-        data: {
-          partnerId: id,
-          amount: validated.payoutAmount,
-          status: "PAID",
-          paidAt: new Date(),
-          notes: validated.payoutNotes || "Transfer komisi referral",
-        },
+      const payout = await prisma.$transaction(async (tx) => {
+        const partnerLeads = await tx.referralLead.findMany({
+          where: { partnerId: id, status: { not: "CHURNED" } },
+          orderBy: { createdAt: "asc" },
+          select: { id: true, commissionEarned: true, commissionPaid: true },
+        });
+        const totalUnpaid = partnerLeads.reduce(
+          (sum, lead) => sum + Math.max(0, Number(lead.commissionEarned) - Number(lead.commissionPaid)),
+          0
+        );
+        if (validated.payoutAmount! > totalUnpaid + 0.01) {
+          throw new Error(`PAYOUT_EXCEEDS_UNPAID:${Math.floor(totalUnpaid)}`);
+        }
+
+        let remainingToAllocate = validated.payoutAmount!;
+        for (const lead of partnerLeads) {
+          if (remainingToAllocate <= 0) break;
+          const unpaid = Math.max(0, Number(lead.commissionEarned) - Number(lead.commissionPaid));
+          if (unpaid <= 0) continue;
+          const apply = Math.min(remainingToAllocate, unpaid);
+          await tx.referralLead.update({
+            where: { id: lead.id },
+            data: { commissionPaid: Number(lead.commissionPaid) + apply },
+          });
+          remainingToAllocate = Math.round((remainingToAllocate - apply) * 100) / 100;
+        }
+
+        return tx.referralPayout.create({
+          data: {
+            partnerId: id,
+            amount: validated.payoutAmount!,
+            status: "PAID",
+            paidAt: new Date(),
+            notes: validated.payoutNotes || "Transfer komisi referral",
+          },
+        });
       });
 
       return NextResponse.json({
@@ -67,6 +97,15 @@ export async function PATCH(
       message: "Data mitra berhasil diperbarui",
     });
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("PAYOUT_EXCEEDS_UNPAID:")) {
+      const maxUnpaid = Number(error.message.split(":")[1] || 0);
+      return NextResponse.json(
+        {
+          error: `Nominal pencairan melebihi komisi yang belum dibayar (maks Rp ${maxUnpaid.toLocaleString("id-ID")})`,
+        },
+        { status: 400 }
+      );
+    }
     return handleApiError(error, "PATCH /api/referrals/[id]", "Gagal memperbarui mitra referral");
   }
 }

@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import Link from "next/link";
 import { AlertCircle, RotateCcw, Home, LayoutDashboard } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { statusColorClasses } from "@/lib/status-colors";
 
 export default function GlobalError({
   error,
@@ -27,7 +28,7 @@ export default function GlobalError({
 
         {/* Text */}
         <div className="space-y-2">
-          <span className="inline-block px-3 py-1 rounded-full bg-rose-50 border border-rose-200/90 font-mono text-xs font-bold text-rose-700">
+          <span className={`inline-block px-3 py-1 rounded-full border font-mono text-xs font-bold ${statusColorClasses("alertDanger")}`}>
             SISTEM MENEMUKAN KENDALA
           </span>
           <h1 className="text-2xl font-black text-slate-950 tracking-tight">

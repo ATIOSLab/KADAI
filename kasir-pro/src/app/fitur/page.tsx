@@ -16,6 +16,7 @@ import {
 import { LandingPageShell } from "@/components/landing/landing-page-shell";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
@@ -179,7 +180,7 @@ export default function FiturIndexPage() {
                     <span className="size-10 rounded-xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary group-hover:scale-105 transition-transform">
                       <Icon className="size-5" />
                     </span>
-                    <Badge variant="secondary" className="text-[10px] font-semibold bg-slate-100 text-slate-700">
+                    <Badge variant="secondary" className={`text-[10px] font-semibold ${statusColorClasses("slateStrong")}`}>
                       {item.badge}
                     </Badge>
                   </div>

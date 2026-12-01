@@ -36,6 +36,11 @@ Owner: `forge`/`nova` (area katalog) — verifikasi: `npm run test:security` hij
 src/components/shared/searchable-select.tsx:70:7
   react-hooks/set-state-in-effect — Avoid calling setState() directly within an effect
 ```
+
+> **Koreksi NEXUS (24 Nov 2026, terverifikasi):** rule ini disetel `"warn"` di `eslint.config.mjs:12`,
+> jadi temuan di atas adalah **warning, bukan error** — gate lint tidak diblokir olehnya. Satu-satunya
+> *error* keras ada di `src/app/(dashboard)/catering/page.tsx:196` (`react-hooks/purity`, `Date.now()`
+> dipanggil saat render). Keduanya sudah dibereskan di batch W1-B2 (R-012).
 Reset `query` saat dropdown tertutup dilakukan lewat `useEffect`; harus dipindah ke event
 handler `onOpenChange` (atau `key` prop) agar tidak memicu render tambahan/cascading.
 Owner: `nova`.

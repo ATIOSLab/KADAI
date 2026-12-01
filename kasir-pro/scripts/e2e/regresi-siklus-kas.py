@@ -10,6 +10,7 @@ Fokus bukti:
 
 import json
 import os
+import sys
 import time
 import urllib.request
 import urllib.error
@@ -200,12 +201,20 @@ st, t4 = jual(TOK_MGR, "QRIS", bayar=0, ref="QR-123456", jumlah=GERINDA_QTY, pro
 catat("non-tunai >= 250rb dengan referensi diterima", st in (200, 201), f"HTTP {st}")
 st, a1 = req("POST", "/api/inventory/adjustment", {"productId": PID, "quantityChange": 0, "reason": "OTHER"})
 catat("penyesuaian stok 0 ditolak", st == 400, f"HTTP {st}")
-st, _ = req("POST", "/api/cron/billing-referral", {"task": "renewals"}, extra={"x-cron-secret": "token-lama-contoh-tidak-berlaku"})
-catat("cron menolak rahasia cadangan lama", st == 403, f"HTTP {st}")
-st, _ = req("POST", "/api/cron/billing-referral?secret=uji-salah-query-tidak-berlaku", {"task": "renewals"})
-catat("cron menolak rahasia dari query string", st == 403, f"HTTP {st}")
-st, _ = req("POST", "/api/cron/daily-summary", {}, extra={"x-cron-secret": CRON})
-catat("cron menerima rahasia benar", st == 200, f"HTTP {st}")
+# Cron punya autentikasi shared-secret sendiri. Bila server TIDAK punya
+# CRON_SECRET (endpoint membalas 503 "Cron dinonaktifkan"), tiga cek cron di
+# bawah tidak bisa dinilai di lingkungan ini -> dinyatakan SKIP dengan alasan,
+# bukan gagal (dan tetap ditegakkan penuh di lingkungan yang punya secret).
+st_probe, _ = req("POST", "/api/cron/daily-summary", {}, extra={"x-cron-secret": "probe-lokal-tidak-berlaku"})
+if st_probe == 503:
+    print(f"SKIP  cron: server tanpa CRON_SECRET (probe HTTP {st_probe}) — 3 cek cron dilewati")
+else:
+    st, _ = req("POST", "/api/cron/billing-referral", {"task": "renewals"}, extra={"x-cron-secret": "token-lama-contoh-tidak-berlaku"})
+    catat("cron menolak rahasia cadangan lama", st == 403, f"HTTP {st}")
+    st, _ = req("POST", "/api/cron/billing-referral?secret=uji-salah-query-tidak-berlaku", {"task": "renewals"})
+    catat("cron menolak rahasia dari query string", st == 403, f"HTTP {st}")
+    st, _ = req("POST", "/api/cron/daily-summary", {}, extra={"x-cron-secret": CRON})
+    catat("cron menerima rahasia benar", st == 200, f"HTTP {st}")
 
 # tutup laci manager bila masih terbuka
 cur = lap(TOK_MGR)
@@ -221,3 +230,5 @@ print(f"\nRINGKASAN: {lulus}/{len(hasil)} lulus")
 for nama, l, info in hasil:
     if not l:
         print(f"  gagal: {nama} — {info}")
+if lulus != len(hasil):
+    sys.exit(1)

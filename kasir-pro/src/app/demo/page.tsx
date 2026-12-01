@@ -24,6 +24,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { getStoredReferralCode } from "@/lib/referral-client";
+import { apiFetch, ApiError } from "@/lib/api";
 import {
   BUSINESS_CATEGORIES,
   DEFAULT_BUSINESS_TYPE,
@@ -75,42 +76,35 @@ function RequestDemoForm() {
     const activeRefCode = referralCode.trim() || getStoredReferralCode() || undefined;
 
     try {
-      const res = await fetch("/api/demo-requests", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          fullName,
-          businessName,
-          businessType,
-          phone,
-          email: email || undefined,
-          outletCount: Number(outletCount),
-          notes: notes || undefined,
-          referralCode: activeRefCode,
-          taxStatus,
-          legalEntityType,
-          legalName: legalName.trim() || undefined,
-          nib: nib.trim() || undefined,
-          npwp: npwp.trim() || undefined,
-          ownerNik: ownerNik.trim() || undefined,
-        }),
-      });
-
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || "Gagal mengajukan permohonan demo");
-      }
+      const json = await apiFetch<{ data: { accessCode: string; businessName: string } }>(
+        "/api/demo-requests",
+        {
+          method: "POST",
+          body: {
+            fullName,
+            businessName,
+            businessType,
+            phone,
+            email: email || undefined,
+            outletCount: Number(outletCount),
+            notes: notes || undefined,
+            referralCode: activeRefCode,
+            taxStatus,
+            legalEntityType,
+            legalName: legalName.trim() || undefined,
+            nib: nib.trim() || undefined,
+            npwp: npwp.trim() || undefined,
+            ownerNik: ownerNik.trim() || undefined,
+          },
+        }
+      );
 
       setSuccessData({
         accessCode: json.data.accessCode,
         businessName: json.data.businessName,
       });
-    } catch (err: unknown) {
-      if (err instanceof Error) {
-        setError(err.message);
-      } else {
-        setError("Terjadi kesalahan jaringan.");
-      }
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Terjadi kesalahan jaringan.");
     } finally {
       setLoading(false);
     }
@@ -271,6 +265,7 @@ function RequestDemoForm() {
                         Kategori Sektor Usaha
                       </label>
                       <select
+                        aria-label="Kategori Sektor Usaha"
                         value={businessType}
                         onChange={(e) => setBusinessType(e.target.value as BusinessTypeKey)}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
@@ -296,6 +291,7 @@ function RequestDemoForm() {
                         Jumlah Gerai / Cabang
                       </label>
                       <select
+                        aria-label="Jumlah Gerai / Cabang"
                         value={outletCount}
                         onChange={(e) => setOutletCount(Number(e.target.value))}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary transition-all"
@@ -344,6 +340,7 @@ function RequestDemoForm() {
                           Status Pajak Usaha
                         </label>
                         <select
+                          aria-label="Status Pajak Usaha"
                           value={taxStatus}
                           onChange={(e) => setTaxStatus(e.target.value as "NON_PKP" | "PKP")}
                           className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
@@ -358,6 +355,7 @@ function RequestDemoForm() {
                           Bentuk Badan Usaha
                         </label>
                         <select
+                          aria-label="Bentuk Badan Usaha"
                           value={legalEntityType}
                           onChange={(e) => setLegalEntityType(e.target.value)}
                           className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
@@ -407,6 +405,21 @@ function RequestDemoForm() {
                         />
                       </div>
                     </div>
+
+                    {legalEntityType !== "PERORANGAN" && (
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-semibold text-slate-700">
+                          Nama Badan Hukum (Opsional)
+                        </label>
+                        <input
+                          type="text"
+                          value={legalName}
+                          onChange={(e) => setLegalName(e.target.value)}
+                          placeholder="Contoh: PT Maju Bersama Sejahtera"
+                          className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <div className="space-y-1.5 pt-1">

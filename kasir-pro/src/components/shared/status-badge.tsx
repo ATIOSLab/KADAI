@@ -1,27 +1,34 @@
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
+import {
+  STATUS_TONES,
+  statusColorClasses,
+  type StatusTone,
+} from "@/lib/status-colors";
 
-export type StatusTone = "success" | "warning" | "danger" | "info" | "muted" | "neutral";
-
-const toneClass: Record<StatusTone, string> = {
-  success: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  warning: "bg-amber-50 text-amber-700 border-amber-200",
-  danger: "bg-rose-50 text-rose-700 border-rose-200",
-  info: "bg-sky-50 text-sky-700 border-sky-200",
-  muted: "bg-slate-100 text-slate-600 border-slate-200",
-  neutral: "bg-card text-text-muted border-border",
-};
+/** Tone status seragam; tipe & warnanya didefinisikan di `@/lib/status-colors`. */
+export type { StatusTone };
 
 interface StatusBadgeProps {
   tone?: StatusTone;
+  /** OPT-IN permukaan gelap (mis. KDS cockpit gelap). Default `false` → tampilan tak berubah. */
+  dark?: boolean;
   className?: string;
   children: React.ReactNode;
 }
 
 /** Badge status seragam untuk seluruh modul (platform, tenant, billing). */
-export function StatusBadge({ tone = "neutral", className, children }: StatusBadgeProps) {
+export function StatusBadge({
+  tone = "neutral",
+  dark = false,
+  className,
+  children,
+}: StatusBadgeProps) {
   return (
-    <Badge variant="outline" className={cn(toneClass[tone], className)}>
+    <Badge
+      variant="outline"
+      className={cn(statusColorClasses(STATUS_TONES[tone], { dark }), className)}
+    >
       {children}
     </Badge>
   );

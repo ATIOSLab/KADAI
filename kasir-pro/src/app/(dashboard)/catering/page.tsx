@@ -11,19 +11,25 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  UtensilsCrossed,
   Wallet,
   AlertTriangle,
 } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
+import { StatCard } from "@/components/shared/stat-card";
+import { TablePagination } from "@/components/shared/table-pagination";
+import { paginateItems } from "@/lib/pagination";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -40,6 +46,7 @@ import type { CateringStatus } from "@prisma/client";
 import { apiFetch, ApiError } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 import { toast } from "sonner";
+import { useConfirm } from "@/components/shared/confirm-dialog";
 import Link from "next/link";
 
 /** Baris penjualan bertanda catering dari GET /api/sales?catering=true. */
@@ -121,14 +128,16 @@ const FORWARD_CANDIDATES = ["CONFIRMED", "IN_PRODUCTION", "DELIVERED", "COMPLETE
 
 function nextStatuses(current: string | null): string[] {
   if (!current) return [];
-  return FORWARD_CANDIDATES.filter((candidate) =>
-    canTransitionCateringStatus(current as CateringStatus, candidate)
+  return FORWARD_CANDIDATES.filter(
+    (candidate) =>
+      candidate !== current &&
+      canTransitionCateringStatus(current as CateringStatus, candidate)
   );
 }
 
 function StatusChip({ status }: { status: string | null }) {
   if (!status) return <Badge variant="outline">-</Badge>;
-  const style = CATERING_STATUS_STYLES[status as keyof typeof CATERING_STATUS_STYLES] ?? "bg-slate-100 text-slate-700 border-slate-200";
+  const style = CATERING_STATUS_STYLES[status as keyof typeof CATERING_STATUS_STYLES] ?? statusColorClasses("slateStrong");
   const label = CATERING_STATUS_LABELS[status as keyof typeof CATERING_STATUS_LABELS] ?? status;
   return <Badge variant="outline" className={style}>{label}</Badge>;
 }
@@ -144,6 +153,11 @@ export default function CateringPage() {
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>("ALL");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  // Snapshot waktu saat data dimuat; Date.now() tidak dipanggil saat render
+  // (aturan react-hooks/purity) tetapi di jalur async load().
+  const [now, setNow] = useState(() => Date.now());
   const [createOpen, setCreateOpen] = useState(false);
   const [detail, setDetail] = useState<CateringSale | null>(null);
   const [payTarget, setPayTarget] = useState<CateringSale | null>(null);
@@ -156,6 +170,7 @@ export default function CateringPage() {
       if (statusFilter !== "ALL") params.set("cateringStatus", statusFilter);
       const res = await apiFetch<{ data: CateringSale[] }>(`/api/sales?${params.toString()}`);
       setSales(res.data);
+      setNow(Date.now());
     } catch (caught) {
       const message =
         caught instanceof ApiError ? caught.message : "Gagal memuat pesanan catering";
@@ -193,18 +208,20 @@ export default function CateringPage() {
     );
     const upcoming = sales.filter((s) => {
       if (s.isVoided || s.cateringStatus === "CANCELLED" || !s.cateringEventDate) return false;
-      const diff = new Date(s.cateringEventDate).getTime() - Date.now();
+      const diff = new Date(s.cateringEventDate).getTime() - now;
       return diff > -24 * 3600 * 1000 && diff < 7 * 24 * 3600 * 1000;
     }).length;
     const aktifTotal = active.reduce((acc, s) => acc + (Number(s.totalAmount) || 0), 0);
     return { count: active.length, sisa, upcoming, aktifTotal };
-  }, [sales]);
+  }, [sales, now]);
 
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Operasional & Transaksi"
         title="Pesanan Catering"
         description="Booking acara berjadwal: tanggal, uang muka, sisa tagihan, dan tahap produksi."
+        icon={UtensilsCrossed}
       >
         <Button onClick={() => setCreateOpen(true)} disabled={loading}>
           <Plus className="h-4 w-4" /> Buat Pesanan
@@ -216,32 +233,36 @@ export default function CateringPage() {
 
       {/* Ringkasan */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-sm text-muted-foreground">Booking Aktif</p>
-            <p className="text-2xl font-semibold">{stats.count}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-sm text-muted-foreground">Nilai Booking Aktif</p>
-            <p className="text-2xl font-semibold">{formatCurrency(stats.aktifTotal)}</p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-sm text-muted-foreground">Sisa Tagihan (Piutang)</p>
-            <p className="text-2xl font-semibold text-amber-600">
-              {formatCurrency(stats.sisa)}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-sm text-muted-foreground">Acara 7 Hari ke Depan</p>
-            <p className="text-2xl font-semibold">{stats.upcoming}</p>
-          </CardContent>
-        </Card>
+        <StatCard
+          title="Booking Aktif"
+          value={loading ? "—" : stats.count}
+          description="Pesanan terjadwal & berjalan"
+          icon={PackageSearch}
+          badge="Jadwal"
+        />
+        <StatCard
+          title="Nilai Booking Aktif"
+          value={loading ? "—" : formatCurrency(stats.aktifTotal)}
+          description="Total nilai kontrak aktif"
+          icon={Wallet}
+          badge="Omzet"
+        />
+        <StatCard
+          title="Sisa Tagihan (Piutang)"
+          value={loading ? "—" : formatCurrency(stats.sisa)}
+          description="Belum dilunasi pelanggan"
+          icon={AlertTriangle}
+          badgeVariant={stats.sisa > 0 ? "warning" : "success"}
+          badge={stats.sisa > 0 ? "Piutang" : "Lunas"}
+        />
+        <StatCard
+          title="Acara 7 Hari ke Depan"
+          value={loading ? "—" : stats.upcoming}
+          description="Perlu persiapan produksi"
+          icon={CalendarClock}
+          badgeVariant={stats.upcoming > 0 ? "default" : "neutral"}
+          badge="Minggu Ini"
+        />
       </div>
 
       {/* Filter */}
@@ -317,24 +338,26 @@ export default function CateringPage() {
       )}
 
       {/* Tabel */}
-      {!loading && !error && filtered.length > 0 && (
-        <Card>
-          <CardContent className="overflow-x-auto p-0">
-            <table className="w-full min-w-[980px] text-sm">
-              <thead>
-                <tr className="border-b bg-muted/50 text-left text-muted-foreground">
-                  <th className="px-4 py-3 font-medium">Invoice / Pemesan</th>
-                  <th className="px-4 py-3 font-medium">Menu</th>
-                  <th className="px-4 py-3 font-medium">Acara</th>
-                  <th className="px-4 py-3 font-medium text-right">Total</th>
-                  <th className="px-4 py-3 font-medium text-right">DP</th>
-                  <th className="px-4 py-3 font-medium text-right">Sisa</th>
-                  <th className="px-4 py-3 font-medium">Status</th>
-                  <th className="px-4 py-3 font-medium text-right">Aksi</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((s) => {
+      {!loading && !error && filtered.length > 0 && (() => {
+        const paged = paginateItems(filtered, page, pageSize);
+        return (
+          <Card>
+            <CardContent className="overflow-x-auto p-0">
+              <table className="w-full min-w-[980px] text-sm">
+                <thead>
+                  <tr className="border-b bg-muted/50 text-left text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                    <th className="px-4 py-3">Invoice / Pemesan</th>
+                    <th className="px-4 py-3">Menu</th>
+                    <th className="px-4 py-3">Acara</th>
+                    <th className="px-4 py-3 text-right">Total</th>
+                    <th className="px-4 py-3 text-right">DP</th>
+                    <th className="px-4 py-3 text-right">Sisa</th>
+                    <th className="px-4 py-3">Status</th>
+                    <th className="px-4 py-3 text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {paged.data.map((s) => {
                   const remaining = cateringRemaining(s.totalAmount, s.cateringPaidAmount);
                   return (
                     <tr key={s.id} className="border-b last:border-0 hover:bg-muted/30">
@@ -342,7 +365,7 @@ export default function CateringPage() {
                         <p className="font-medium">{s.invoiceNumber}</p>
                         <p className="text-muted-foreground">{s.customerName ?? "Tanpa nama"}</p>
                         {s.isVoided && (
-                          <Badge variant="outline" className="mt-1 border-rose-200 bg-rose-50 text-rose-600">
+                          <Badge variant="outline" className={`mt-1 ${statusColorClasses("roseSoft")}`}>
                             Dibatalkan (void)
                           </Badge>
                         )}
@@ -386,14 +409,18 @@ export default function CateringPage() {
                               <Wallet className="h-3.5 w-3.5" /> Bayar
                             </Button>
                           )}
-                          <Button size="sm" variant="outline" onClick={() => setDetail(s)}>
+                          <Button size="sm" variant="outline" className="min-h-9" onClick={() => setDetail(s)}>
                             Detail
                           </Button>
-                          <Link href={`/sales/${s.id}`} className="inline-flex">
-                            <Button size="sm" variant="ghost">
+                          <Button size="sm" variant="ghost" asChild className="h-9 w-9 p-0">
+                            <Link
+                              href={`/sales/${s.id}`}
+                              aria-label={`Buka detail invoice ${s.invoiceNumber}`}
+                              title="Buka invoice penjualan"
+                            >
                               <ExternalLink className="h-3.5 w-3.5" />
-                            </Button>
-                          </Link>
+                            </Link>
+                          </Button>
                         </div>
                       </td>
                     </tr>
@@ -401,9 +428,23 @@ export default function CateringPage() {
                 })}
               </tbody>
             </table>
+            <TablePagination
+              page={paged.pagination.page}
+              pageSize={paged.pagination.limit}
+              totalItems={paged.pagination.total}
+              totalPages={paged.pagination.totalPages}
+              itemLabel="pesanan"
+              className="px-4 pb-4"
+              onPageChange={setPage}
+              onPageSizeChange={(nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              }}
+            />
           </CardContent>
         </Card>
-      )}
+        );
+      })()}
 
       <CreateBookingDialog open={createOpen} onOpenChange={setCreateOpen} onCreated={load} />
       <PaymentDialog
@@ -447,7 +488,7 @@ function CreateBookingDialog({
     if (!open) return;
     let cancelled = false;
     setCatalogError(null);
-    apiFetch<{ data: ProductOption[] }>("/api/products?limit=200")
+    apiFetch<{ data: ProductOption[] }>("/api/products?limit=100")
       .then((res) => {
         if (!cancelled) setProducts(res.data);
       })
@@ -578,7 +619,7 @@ function CreateBookingDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-2xl">
         <DialogHeader>
           <DialogTitle>Buat Pesanan Catering</DialogTitle>
           <DialogDescription>
@@ -587,7 +628,7 @@ function CreateBookingDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-5">
+        <DialogBody className="space-y-5">
           {/* Pemesan & jadwal */}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
@@ -744,7 +785,7 @@ function CreateBookingDialog({
               </select>
             </div>
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>
@@ -824,7 +865,7 @@ function PaymentDialog({
             {sale.customerName ?? "Tanpa nama"} · Total {formatCurrency(sale.totalAmount)}
           </DialogDescription>
         </DialogHeader>
-        <div className="space-y-4">
+        <DialogBody className="space-y-4">
           <div className="flex items-center justify-between rounded-lg bg-muted/50 px-3 py-2 text-sm">
             <span className="text-muted-foreground">Sisa tagihan</span>
             <span className="font-semibold">{formatCurrency(remaining)}</span>
@@ -865,7 +906,7 @@ function PaymentDialog({
               rows={2}
             />
           </div>
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
             Batal
@@ -896,35 +937,32 @@ function DetailDialog({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [busyStatus, setBusyStatus] = useState<string | null>(null);
   const [payOpen, setPayOpen] = useState(false);
+  // Konfirmasi memakai dialog aplikasi (ConfirmProvider), bukan window.confirm
+  // bawaan browser: di kiosk/PWA dialog native diblokir sehingga tombol batal
+  // jadi tidak bereaksi tanpa pesan apa pun (aturan repo #6).
+  const confirm = useConfirm();
+
+  const reloadDetail = useCallback(async (saleId: string) => {
+    setLoadingDetail(true);
+    try {
+      const res = await apiFetch<{
+        data: CateringSale & { cateringPayments?: CateringPaymentRow[] };
+      }>(`/api/sales/${saleId}`);
+      setDetail(res.data);
+    } catch (caught) {
+      toast.error(caught instanceof ApiError ? caught.message : "Gagal memuat detail");
+    } finally {
+      setLoadingDetail(false);
+    }
+  }, []);
 
   useEffect(() => {
     if (!sale) {
       setDetail(null);
       return;
     }
-    let cancelled = false;
-    setLoadingDetail(true);
-    apiFetch<{ data: CateringSale & { cateringPayments?: CateringPaymentRow[] } }>(
-      `/api/sales/${sale.id}`
-    )
-      .then((res) => {
-        if (!cancelled) setDetail(res.data);
-      })
-      .catch((caught) => {
-        if (!cancelled) {
-          toast.error(
-            caught instanceof ApiError ? caught.message : "Gagal memuat detail"
-          );
-          setDetail(sale);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingDetail(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [sale]);
+    void reloadDetail(sale.id);
+  }, [sale, reloadDetail]);
 
   if (!sale) return null;
 
@@ -946,7 +984,7 @@ function DetailDialog({
         body: { status: to },
       });
       toast.success(`Status menjadi ${CATERING_STATUS_LABELS[to as keyof typeof CATERING_STATUS_LABELS]}`);
-      await onChanged();
+      await Promise.all([reloadDetail(shown.id), onChanged()]);
     } catch (caught) {
       toast.error(caught instanceof ApiError ? caught.message : "Gagal mengubah status");
     } finally {
@@ -955,7 +993,16 @@ function DetailDialog({
   };
 
   const cancel = async () => {
-    if (!window.confirm(`Batalkan pesanan ${shown.invoiceNumber}?`)) return;
+    const setuju = await confirm(
+      `Batalkan pesanan ${shown.invoiceNumber}? Status pesanan akan menjadi Dibatalkan dan tidak dapat dikembalikan.`,
+      {
+        title: "Batalkan pesanan?",
+        confirmLabel: "Ya, batalkan",
+        cancelLabel: "Tidak",
+        variant: "danger",
+      }
+    );
+    if (!setuju) return;
     setBusyStatus("CANCELLED");
     try {
       await apiFetch(`/api/sales/${shown.id}/catering-status`, {
@@ -963,7 +1010,7 @@ function DetailDialog({
         body: { status: "CANCELLED" },
       });
       toast.success("Pesanan dibatalkan");
-      await onChanged();
+      await Promise.all([reloadDetail(shown.id), onChanged()]);
     } catch (caught) {
       toast.error(caught instanceof ApiError ? caught.message : "Gagal membatalkan pesanan");
     } finally {
@@ -973,7 +1020,7 @@ function DetailDialog({
 
   return (
     <Dialog open onOpenChange={onClose}>
-      <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="max-w-xl">
         <DialogHeader>
           <DialogTitle>
             {shown.invoiceNumber} · <StatusChip status={status} />
@@ -983,14 +1030,13 @@ function DetailDialog({
           </DialogDescription>
         </DialogHeader>
 
-        {loadingDetail && (
-          <div className="space-y-2">
-            <Skeleton className="h-4 w-full" />
-            <Skeleton className="h-4 w-2/3" />
-          </div>
-        )}
-
-        <div className="space-y-5">
+        <DialogBody className="space-y-5">
+          {loadingDetail && (
+            <div className="space-y-2">
+              <Skeleton className="h-4 w-full" />
+              <Skeleton className="h-4 w-2/3" />
+            </div>
+          )}
           {/* Jadwal */}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-lg border p-3">
@@ -1114,7 +1160,7 @@ function DetailDialog({
               )}
             </div>
           )}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={onClose}>
@@ -1133,7 +1179,7 @@ function DetailDialog({
           onClose={() => setPayOpen(false)}
           onPaid={async () => {
             setPayOpen(false);
-            await onChanged();
+            await Promise.all([reloadDetail(shown.id), onChanged()]);
           }}
         />
       )}

@@ -5,10 +5,26 @@ node ./docker/wait-for-db.cjs
 
 echo "Applying Prisma schema (versioned, non-destructive)..."
 if [ -d prisma/migrations ] && [ -n "$(ls -A prisma/migrations 2>/dev/null)" ]; then
-  # Baseline database produksi yang sudah ada sekali saja (tandai 0_baseline sebagai
-  # 'applied' tanpa menjalankan ulang SQL-nya), lalu terapkan HANYA migrasi berversi.
-  # Tidak pernah drop kolom/tabel secara otomatis.
-  npx prisma migrate resolve --applied 0_baseline >/dev/null 2>&1 || true
+  # Baseline HANYA jika database sudah memiliki tabel lama ("stores") namun belum
+  # memiliki tabel "_prisma_migrations". Pada database kosong/fresh deploy atau
+  # disaster recovery, 0_baseline HARUS dijalankan penuh oleh migrate deploy.
+  NEEDS_BASELINE="$(node -e '
+    const { PrismaClient } = require("@prisma/client");
+    const prisma = new PrismaClient();
+    (async () => {
+      const rows = await prisma.$queryRawUnsafe(
+        "SELECT to_regclass(\x27public.stores\x27) AS stores_tbl, to_regclass(\x27public._prisma_migrations\x27) AS mig_tbl"
+      );
+      const r = rows[0] || {};
+      process.stdout.write(r.stores_tbl && !r.mig_tbl ? "yes" : "no");
+    })()
+      .catch(() => process.stdout.write("no"))
+      .finally(() => prisma.$disconnect().catch(() => {}));
+  ')"
+  if [ "$NEEDS_BASELINE" = "yes" ]; then
+    echo "Existing pre-migration schema detected -> marking 0_baseline as applied..."
+    npx prisma migrate resolve --applied 0_baseline
+  fi
   npx prisma migrate deploy
 else
   # Belum ada migrasi berversi: bootstrap aman (gagal keras alih-alih menghapus data).

@@ -45,3 +45,9 @@ next-env.d.ts
 scripts/e2e/.token-*.txt
 # log regresi e2e (scripts/e2e/jalankan-semua.sh)
 scripts/e2e/.logs/
+# artefak verifikasi lokal & cache Python
+evidence/
+verified_*.png
+*.bak
+__pycache__/
+*.pyc

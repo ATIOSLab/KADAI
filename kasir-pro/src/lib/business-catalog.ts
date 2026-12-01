@@ -8,7 +8,6 @@ import {
   ShoppingBag,
   Soup,
   Utensils,
-  UtensilsCrossed,
   type LucideIcon,
 } from "lucide-react";
 import { APP_ROLES, type AppRole } from "@/lib/rbac";

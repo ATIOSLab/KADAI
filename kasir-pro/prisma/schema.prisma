@@ -341,6 +341,9 @@ model Store {
   /// dalam persen dari subtotal. 0 = kasir tidak boleh memberi diskon sama
   /// sekali. Manager/Admin tidak dibatasi angka ini.
   maxCashierDiscountPercent Decimal  @default(10) @db.Decimal(5, 2)
+  /// Konfigurasi modular kapabilitas per tenant (override di atas preset jenis usaha,
+  /// tetap dibatasi entitlement paket langganan). Null = ikuti preset jenis usaha.
+  featureConfig             Json?
   currency                  String   @default("IDR")
   createdAt                 DateTime @default(now())
   updatedAt                 DateTime @updatedAt
@@ -518,9 +521,9 @@ model Outlet {
   address           String?
   phone             String?
   isMain            Boolean         @default(false)
-  taxType           TaxType         @default(PB1_10)
-  taxRate           Decimal         @default(10) @db.Decimal(5, 2)
-  serviceChargeRate Decimal         @default(5) @db.Decimal(5, 2)
+  taxType           TaxType         @default(NONE)
+  taxRate           Decimal         @default(0) @db.Decimal(5, 2)
+  serviceChargeRate Decimal         @default(0) @db.Decimal(5, 2)
   isActive          Boolean         @default(true)
   isDemo            Boolean         @default(false) // Outlet demonstrasi (demo-seeder); tidak dihitung di modul platform
   createdAt         DateTime        @default(now())
@@ -657,10 +660,15 @@ model RestaurantTable {
 model Sale {
   id                 String           @id @default(cuid())
   invoiceNumber      String
-  /// Kunci idempotensi checkout: satu kunci = satu transaksi. Disimpan pada
-  /// barisnya (bukan di memori proses) supaya pengiriman ulang setelah proses
-  /// hidup ulang atau jawaban hilang tetap mengembalikan transaksi yang sama.
-  idempotencyKey     String?          @unique
+  /// Kunci idempotensi checkout: satu kunci = satu transaksi PER TENANT.
+  /// Disimpan pada barisnya (bukan di memori proses) supaya pengiriman ulang
+  /// setelah proses hidup ulang atau jawaban hilang tetap mengembalikan
+  /// transaksi yang sama. Keunikannya komposit (storeId, idempotencyKey):
+  /// kunci global membuat tenant yang memakai kunci sama dengan tenant lain
+  /// ditolak selamanya. storeId NULL (baris legacy) diperlakukan terpisah oleh
+  /// PostgreSQL sehingga beberapa NULL boleh berdampingan - jalur checkout
+  /// selalu mengisi storeId, jadi tidak ada duplikat nyata dari celah ini.
+  idempotencyKey     String?
   orderType          OrderType        @default(DINE_IN)
   outletId           String?
   outlet             Outlet?          @relation(fields: [outletId], references: [id])
@@ -670,9 +678,15 @@ model Sale {
   table              RestaurantTable? @relation(fields: [tableId], references: [id])
   subtotal           Decimal          @db.Decimal(15, 2)
   discountAmount     Decimal          @default(0) @db.Decimal(15, 2)
-  serviceCharge      Decimal          @default(0) @db.Decimal(15, 2)
-  taxAmount          Decimal          @default(0) @db.Decimal(15, 2)
-  roundingAmount     Decimal          @default(0) @db.Decimal(8, 2)
+  serviceCharge             Decimal          @default(0) @db.Decimal(15, 2)
+  taxAmount                 Decimal          @default(0) @db.Decimal(15, 2)
+  /// Snapshot konfigurasi pajak & biaya layanan saat transaksi dibuat, agar
+  /// perubahan tarif di kemudian hari tidak mengubah struk/laporan historis.
+  taxTypeSnapshot           String?
+  taxRateSnapshot           Decimal?         @db.Decimal(5, 2)
+  taxInclusiveSnapshot      Boolean?
+  serviceChargeRateSnapshot Decimal?         @db.Decimal(5, 2)
+  roundingAmount            Decimal          @default(0) @db.Decimal(8, 2)
   totalAmount        Decimal          @db.Decimal(15, 2)
   /// Uang tunai yang diserahkan tamu dan kembaliannya, disimpan pada barisnya.
   /// Sebelumnya angka ini hanya hidup di layar kasir: struk cetak ulang dan
@@ -728,6 +742,9 @@ model Sale {
   cateringPayments CateringPayment[]
 
   @@unique([storeId, invoiceNumber])
+  /// Kunci idempotensi unik PER TENANT, bukan global. Nama indeks eksplisit
+  /// supaya migrasi lama `sales_idempotencyKey_key` bisa dicabut dengan pasti.
+  @@unique([storeId, idempotencyKey], map: "sales_storeId_idempotencyKey_key")
   @@index([cashierId])
   @@index([outletId])
   @@index([storeId])

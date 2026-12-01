@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
+import { StatCard } from "@/components/shared/stat-card";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { TablePagination } from "@/components/shared/table-pagination";
 import { useConfirm } from "@/components/shared/confirm-dialog";
@@ -56,6 +57,7 @@ import { apiFetch, ApiError } from "@/lib/api";
 import { paginateItems } from "@/lib/pagination";
 import { formatCurrency, formatNumber } from "@/lib/utils";
 import { useSessionUser } from "@/hooks/use-session-user";
+import { canAccessPath } from "@/lib/rbac";
 import type {
   FinanceBreakdownItem,
   FinanceCategoryRecord,
@@ -107,20 +109,8 @@ function sanitizeAmountInput(value: string) {
   return value.replace(/\D/g, "");
 }
 
-function formatCompactCurrency(value: number) {
-  if (value >= 1_000_000_000) {
-    return `Rp${(value / 1_000_000_000).toFixed(1)}M`;
-  }
-
-  if (value >= 1_000_000) {
-    return `Rp${(value / 1_000_000).toFixed(1)}jt`;
-  }
-
-  if (value >= 1_000) {
-    return `Rp${(value / 1_000).toFixed(0)}rb`;
-  }
-
-  return `Rp${value}`;
+function formatFinanceAxisCurrency(value: number) {
+  return `Rp${KADAI_CHART_THEME.formatAxisCurrency(value)}`;
 }
 
 function buildBreakdownChartData(items: FinanceBreakdownItem[]): BreakdownChartDatum[] {
@@ -156,7 +146,7 @@ function BreakdownChartCard({
         <CardDescription>{description}</CardDescription>
       </CardHeader>
       <CardContent>
-        <div className="rounded-2xl border border-black/10 bg-bg-main/30 p-3">
+        <div className="rounded-2xl border border-border bg-muted/30 p-3">
           {loading ? (
             <Skeleton className="h-[360px] w-full" />
           ) : data.length === 0 ? (
@@ -166,18 +156,18 @@ function BreakdownChartCard({
           ) : (
             <>
               <div className="flex flex-wrap gap-2">
-                <div className="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-xs font-bold text-text-secondary">
+                <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-bold text-text-secondary">
                   <span className="h-2.5 w-2.5 rounded-full bg-accent-success" />
                   Pemasukan
                 </div>
-                <div className="inline-flex items-center gap-2 rounded-full border border-black/10 bg-white px-3 py-1 text-xs font-bold text-text-secondary">
+                <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-bold text-text-secondary">
                   <span className="h-2.5 w-2.5 rounded-full bg-accent-danger" />
                   Pengeluaran
                 </div>
               </div>
               <div className="mt-3 max-h-[360px] overflow-y-auto pr-2">
-                <div style={{ height: chartHeight }}>
-                  <ResponsiveContainer width="100%" height="100%">
+                <div style={{ height: chartHeight }} className="w-full min-w-0">
+                  <ResponsiveContainer width="100%" height={chartHeight} minWidth={0}>
                     <BarChart
                       data={data}
                       layout="vertical"
@@ -197,7 +187,7 @@ function BreakdownChartCard({
                         strokeWidth={1}
                         tick={{ fontSize: 11, fontWeight: 600, fill: "#64748B" }}
                         tickFormatter={(value) =>
-                          formatCompactCurrency(Number(value))
+                          formatFinanceAxisCurrency(Number(value))
                         }
                       />
                       <YAxis
@@ -266,8 +256,12 @@ export default function FinancePage() {
   const confirmAction = useConfirm();
   const defaultRange = getCurrentMonthRange();
   const { user, loading: loadingUser } = useSessionUser();
-  const canAccessFinance =
-    user?.role === "ADMIN" || user?.role === "MANAGER";
+  // Gerbang klien WAJIB memakai helper pusat RBAC (src/lib/rbac.ts) — sumber
+  // kebenaran otorisasi route (aturan "/finance" → FINANCE_ROLES di rbac.ts)
+  // yang juga dipakai src/proxy.ts. Jangan hardcode daftar role di komponen:
+  // itu membuat UI menyimpang dari backend (akuntan diblokir UI padahal
+  // diizinkan proxy & API finance).
+  const canAccessFinance = canAccessPath("/finance", user?.role);
 
   const isInitialLoad = useRef(true);
   const [entries, setEntries] = useState<FinanceEntryRecord[]>([]);
@@ -631,14 +625,14 @@ export default function FinancePage() {
       <div className="space-y-6 animate-slide-up">
         <PageHeader
           title="Laporan Keuangan"
-          description="Akses halaman ini dibatasi untuk admin dan manager"
+          description="Akses halaman ini dibatasi untuk admin, manager, dan akuntan"
           icon={CircleDollarSign}
         />
         <Card>
           <EmptyState
             icon={ShieldAlert}
             title="Akses Dibatasi"
-            description="Menu laporan keuangan hanya tersedia untuk role Admin dan Manager."
+            description="Menu laporan keuangan hanya tersedia untuk role Admin, Manager, dan Akuntan."
           />
         </Card>
       </div>
@@ -662,68 +656,37 @@ export default function FinancePage() {
       </PageHeader>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-bold uppercase text-text-muted">
-              Saldo Bisnis
-            </p>
-            {loading || !summary ? (
-              <Skeleton className="mt-2 h-8 w-32" />
-            ) : (
-              <p className="mt-2 text-2xl font-black text-accent-secondary">
-                {formatCurrency(summary.businessBalance)}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-bold uppercase text-text-muted">
-              Total Pemasukan
-            </p>
-            {loading || !summary ? (
-              <Skeleton className="mt-2 h-8 w-32" />
-            ) : (
-              <p className="mt-2 text-2xl font-black text-accent-success">
-                {formatCurrency(summary.totalIncome)}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-bold uppercase text-text-muted">
-              Total Pengeluaran
-            </p>
-            {loading || !summary ? (
-              <Skeleton className="mt-2 h-8 w-32" />
-            ) : (
-              <p className="mt-2 text-2xl font-black text-accent-danger">
-                {formatCurrency(summary.totalExpense)}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="p-5">
-            <p className="text-xs font-bold uppercase text-text-muted">
-              Arus Bersih
-            </p>
-            {loading || !summary ? (
-              <Skeleton className="mt-2 h-8 w-32" />
-            ) : (
-              <p
-                className={`mt-2 text-2xl font-black ${
-                  summary.netCashflow >= 0
-                    ? "text-accent-primary"
-                    : "text-accent-danger"
-                }`}
-              >
-                {formatCurrency(summary.netCashflow)}
-              </p>
-            )}
-          </CardContent>
-        </Card>
+        <StatCard
+          title="Saldo Bisnis"
+          value={loading || !summary ? "—" : formatCurrency(summary.businessBalance)}
+          description="Akumulasi kas keseluruhan"
+          icon={CircleDollarSign}
+          badge="Kas Saat Ini"
+        />
+        <StatCard
+          title="Total Pemasukan"
+          value={loading || !summary ? "—" : formatCurrency(summary.totalIncome)}
+          description="Arus kas masuk pada filter"
+          icon={ArrowUpCircle}
+          badgeVariant="success"
+          badge="Masuk"
+        />
+        <StatCard
+          title="Total Pengeluaran"
+          value={loading || !summary ? "—" : formatCurrency(summary.totalExpense)}
+          description="Arus kas keluar pada filter"
+          icon={ArrowDownCircle}
+          badgeVariant="danger"
+          badge="Keluar"
+        />
+        <StatCard
+          title="Arus Bersih"
+          value={loading || !summary ? "—" : formatCurrency(summary.netCashflow)}
+          description="Selisih masuk dikurangi keluar"
+          icon={Layers3}
+          badgeVariant={!summary || summary.netCashflow >= 0 ? "default" : "danger"}
+          badge={!summary || summary.netCashflow >= 0 ? "Surplus" : "Defisit"}
+        />
       </div>
 
       <Card>
@@ -735,8 +698,9 @@ export default function FinancePage() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <div className="space-y-1">
-            <Label>Dari</Label>
+            <Label htmlFor="finance-start-date">Dari</Label>
             <Input
+              id="finance-start-date"
               type="date"
               value={startDate}
               onChange={(event) => {
@@ -746,8 +710,9 @@ export default function FinancePage() {
             />
           </div>
           <div className="space-y-1">
-            <Label>Sampai</Label>
+            <Label htmlFor="finance-end-date">Sampai</Label>
             <Input
+              id="finance-end-date"
               type="date"
               value={endDate}
               onChange={(event) => {

@@ -1,4 +1,5 @@
 import type { CateringStatus, PaymentType } from "@prisma/client";
+import { statusColorClasses } from "@/lib/status-colors";
 
 /**
  * Domain booking catering — fungsi murni tanpa I/O, agar aturan bisnis bisa
@@ -23,14 +24,18 @@ export const CATERING_STATUS_LABELS: Record<CateringStatus, string> = {
   CANCELLED: "Dibatalkan",
 };
 
-/** Warna chip status (Tailwind classes). */
+/**
+ * Warna chip status — DITURUNKAN dari modul kanonik `@/lib/status-colors`
+ * (R-070). Tidak ada lagi peta warna ke-4 di sini; tiap status hanya menunjuk
+ * varian kanonik sehingga tidak mungkin menyimpang dari badge lain.
+ */
 export const CATERING_STATUS_STYLES: Record<CateringStatus, string> = {
-  BOOKED: "bg-slate-100 text-slate-700 border-slate-200",
-  CONFIRMED: "bg-sky-50 text-sky-700 border-sky-200",
-  IN_PRODUCTION: "bg-amber-50 text-amber-700 border-amber-200",
-  DELIVERED: "bg-indigo-50 text-indigo-700 border-indigo-200",
-  COMPLETED: "bg-emerald-50 text-emerald-700 border-emerald-200",
-  CANCELLED: "bg-rose-50 text-rose-600 border-rose-200 line-through",
+  BOOKED: statusColorClasses("slateStrong"),
+  CONFIRMED: statusColorClasses("info"),
+  IN_PRODUCTION: statusColorClasses("warning"),
+  DELIVERED: statusColorClasses("indigo"),
+  COMPLETED: statusColorClasses("success"),
+  CANCELLED: `${statusColorClasses("roseSoft")} line-through`,
 };
 
 /** Matriks transisi sah. Komplit/selesai dan batal adalah terminal. */

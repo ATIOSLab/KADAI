@@ -208,6 +208,168 @@ def gate_rute(rute, metode="GET"):
     return ("public", None)    # tanpa sesi sama sekali (login, webhook, track, dll)
 
 
+# ── GERBANG VERTIKAL (jenis usaha) ───────────────────────────────────────────
+# Middleware (src/proxy.ts -> isRouteAvailableForBusinessType) menolak rute API
+# milik modul non-universal bila businessType toko TIDAK mengaktifkan modul itu,
+# TERLEPAS dari gate peran. Tanpa menghormati gerbang ini, rute seperti
+# /api/laundry/* untuk tenant FNB_RESTAURANT akan tampak "menolak kasir keliru"
+# padahal 403-nya memang by design (modul laundry tak dimiliki). Peta modul->
+# tipe diturunkan dari kode sumber agar tidak usang.
+KATALOG_FILE = AKAR / "src" / "lib" / "business-catalog.ts"
+
+
+def _pisah_level_atas(isi):
+    """Pecah isi array JS pada koma level-teratas (hormati (...) [] {} dan string)."""
+    bagian, buf, depth, q = [], "", 0, None
+    for ch in isi:
+        if q:
+            buf += ch
+            if ch == q:
+                q = None
+            continue
+        if ch in "\"'`":
+            q, buf = ch, buf + ch
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        if ch == "," and depth == 0:
+            bagian.append(buf)
+            buf = ""
+        else:
+            buf += ch
+    if buf.strip():
+        bagian.append(buf)
+    return [b.strip() for b in bagian if b.strip()]
+
+
+def _ekspansi_modul(expr, konst):
+    """Nilai `modules`/array -> daftar ModuleKey. Dukung literal, konstanta,
+    ...spread, .slice(a,b), dan .filter((m) => m !== "x")."""
+    expr = expr.strip()
+    if expr.startswith("..."):
+        return _ekspansi_modul(expr[3:], konst)
+    m = re.fullmatch(r'"(\w+)"', expr)
+    if m:
+        return [m.group(1)]
+    m = re.fullmatch(r"(\w+)", expr)
+    if m:
+        return list(konst.get(m.group(1), []))
+    m = re.match(r"^(\w+)\.slice\((\d+)\s*(?:,\s*(\d+))?\)$", expr)
+    if m:
+        arr = konst.get(m.group(1), [])
+        a = int(m.group(2))
+        b = int(m.group(3)) if m.group(3) else None
+        return arr[a:b]
+    m = re.match(r"^(\w+)\.filter\(", expr)
+    if m:
+        arr = konst.get(m.group(1), [])
+        drop = set(re.findall(r'!==\s*"(\w+)"', expr))
+        return [x for x in arr if x not in drop]
+    return []
+
+
+def _parse_katalog():
+    """(tipe_untuk_modul, modul_gerbang) dari src/lib/business-catalog.ts."""
+    src = KATALOG_FILE.read_text(encoding="utf-8")
+    konst = {}
+    for m in re.finditer(r"const\s+(\w+):\s*ModuleKey\[\]\s*=\s*\[(.*?)\];", src, re.S):
+        isi = []
+        for tok in _pisah_level_atas(m.group(2)):
+            isi += _ekspansi_modul(tok, konst)
+        konst[m.group(1)] = list(dict.fromkeys(isi))
+
+    modul_gerbang = {}
+    blok = src[src.index("export const MODULES"):src.index("// ── PROFIL")]
+    bagian = re.split(r"\n  (\w+): \{", blok)
+    for i in range(1, len(bagian), 2):
+        key, body = bagian[i], bagian[i + 1]
+        univ = re.search(r"universal:\s*(true|false)", body)
+        if not univ or univ.group(1) != "false":
+            continue
+        apis = re.findall(r'"(/api[^"]*)"', body)
+        rp = re.search(r"routePattern:\s*\/(.+?)\/[,}]", body)
+        modul_gerbang[key] = (apis, rp.group(1) if rp else None)
+
+    profil = {}
+    pblok = src[src.index("export const BUSINESS_PROFILES"):src.index("export const BUSINESS_CATEGORIES")]
+    bagian = re.split(r"\n  (\w+): \{", pblok)
+    for i in range(1, len(bagian), 2):
+        body = bagian[i + 1]
+        km = re.search(r'key:\s*"(\w+)"', body)
+        mm = re.search(r"modules:\s*(.+?),\s*\n", body, re.S)
+        if km and mm:
+            profil[km.group(1)] = _ekspansi_modul(mm.group(1), konst)
+
+    tipe_untuk_modul = {}
+    for tipe, mods in profil.items():
+        for mo in mods:
+            tipe_untuk_modul.setdefault(mo, set()).add(tipe)
+    return tipe_untuk_modul, modul_gerbang
+
+
+TIPE_UNTUK_MODUL, MODUL_GERBANG = _parse_katalog()
+
+
+def _pola_cocok(pola, rute):
+    try:
+        return re.search(pola.replace("\\/", "/"), rute) is not None
+    except re.error:
+        return rute.startswith(pola.replace("\\/", "/"))
+
+
+def gerbang_vertikal(rute):
+    """Modul non-universal yang menggerbangi rute ini."""
+    mods = set()
+    for key, (apis, rp) in MODUL_GERBANG.items():
+        if any(rute == a or rute.startswith(a + "/") for a in apis):
+            mods.add(key)
+        elif rp and _pola_cocok(rp, rute):
+            mods.add(key)
+    return mods
+
+
+def ditolak_vertikal(rute, business_type):
+    """True bila middleware pasti menolak rute ini untuk businessType tsb."""
+    if not business_type:
+        return False
+    return any(business_type not in TIPE_UNTUK_MODUL.get(mo, set())
+               for mo in gerbang_vertikal(rute))
+
+
+def business_type_tenant():
+    """businessType toko dari sesi yang diuji (env KADAI_BUSINESS_TYPE menang)."""
+    bt = os.environ.get("KADAI_BUSINESS_TYPE", "").strip()
+    if bt:
+        return bt
+    if not TOK_MGR:
+        return ""
+    st, body, _ = panggil("/api/auth/session", TOK_MGR)
+    try:
+        d = json.loads(body)
+    except Exception:  # noqa: BLE001
+        return ""
+
+    def cari(o):
+        if isinstance(o, dict):
+            v = o.get("businessType")
+            if isinstance(v, str) and v:
+                return v
+            for x in o.values():
+                r = cari(x)
+                if r:
+                    return r
+        elif isinstance(o, list):
+            for x in o:
+                r = cari(x)
+                if r:
+                    return r
+        return None
+
+    return cari(d) or ""
+
+
 def peran_diizinkan_get(rute):
     return peran_diizinkan(rute, "GET")
 
@@ -251,7 +413,7 @@ def panggil(rute, token=None, metode="GET", body=None):
         return 0, str(e), ""
 
 
-def sapuan_peran_get(peran_target, token, label, rute):
+def sapuan_peran_get(peran_target, token, label, rute, tutup_vertikal=None):
     """Sapuan GET untuk satu peran. Ekspektasi diturunkan dari kode:
     - ("role", set)           -> set memuat peran: PASTI boleh (403 = tertolak
                                  keliru); set mengecualikan: PASTI 403 (selain
@@ -259,8 +421,11 @@ def sapuan_peran_get(peran_target, token, label, rute):
     - ("auth"/"public", None) -> peran PASTI boleh (hanya butuh sesi / publik)
     - ("deny-all", None)      -> PASTI 403 untuk semua peran
     - None                    -> toleran (cukup tanpa 5xx/401)
+    `tutup_vertikal` = rute yang ditolak middleware karena jenis usaha toko
+    tidak memiliki modulnya; 403 di sana wajar (bukan pelanggaran RBAC).
     """
-    galat, bocor, tolak = [], [], []
+    galat, bocor, tolak, tutup_gerbang = [], [], [], []
+    tutup_vertikal = frozenset(tutup_vertikal or ())
     harap403 = 0
     for r in rute:
         if any(r.startswith(p) for p in SHARED_SECRET_PREFIX):
@@ -285,9 +450,13 @@ def sapuan_peran_get(peran_target, token, label, rute):
         elif pasti_larang and st != 403:
             bocor.append(f"{r} HTTP {st}")
         elif pasti_boleh and st == 403:
-            tolak.append(f"{r} HTTP 403 padahal {label} boleh di sini")
+            if r in tutup_vertikal:
+                tutup_gerbang.append(r)
+            else:
+                tolak.append(f"{r} HTTP 403 padahal {label} boleh di sini")
     print(f"  {label}: {len(rute)} rute diuji, {len(galat)} bermasalah, "
           f"{len(bocor)} bocor RBAC, {len(tolak)} tertolak keliru, "
+          f"{len(tutup_gerbang)} ditutup gerbang vertikal, "
           f"{harap403} rute non-{label}")
     catat(f"sesi {label} tanpa 5xx/401 di semua rute", not galat,
           "; ".join(galat[:3]))
@@ -327,22 +496,33 @@ def main():
     catat(f"anon ditolak di {tolak} rute non-publik (0 bocor, 0 5xx)",
           not bocor and not galat, "; ".join((bocor + galat)[:3]))
 
+    n_mgr = 0
     for r in rute:
+        if any(r.startswith(p) for p in SHARED_SECRET_PREFIX):
+            continue  # shared secret, bukan sesi peran (konsisten sapuan lain)
+        n_mgr += 1
         st, body, _ = panggil(normalisasi(r), TOK_MGR)
         if st >= 500:
             galat.append(f"{r} HTTP {st}")
         elif st == 401:
             galat.append(f"{r} HTTP 401 sesi ditolak")
-    print(f"  manager: {len(rute)} rute diuji, {len(galat)} bermasalah")
-    catat(f"sesi manager diterima di {len(rute)} rute & tanpa 5xx", not galat,
+    print(f"  manager: {n_mgr} rute diuji (shared secret dilewati), {len(galat)} bermasalah")
+    catat(f"sesi manager diterima di {n_mgr} rute & tanpa 5xx", not galat,
           "; ".join(galat[:3]))
+
+    bt = business_type_tenant()
+    tutup_vertikal = {r for r in rute if ditolak_vertikal(r, bt)}
+    if MODUL_GERBANG:
+        peta = {k: sorted(TIPE_UNTUK_MODUL.get(k, set())) for k in sorted(MODUL_GERBANG)}
+        print(f"  vertikal: businessType={bt or 'UNKNOWN'} gerbang_modul={peta}")
+        print(f"  vertikal: {len(tutup_vertikal)} rute ditutup gerbang jenis usaha")
 
     if not TOK_KASIR:
         raise SystemExit("KADAI_TOKEN_KASIR wajib untuk uji rute dengan peran kasir")
-    sapuan_peran_get("CASHIER", TOK_KASIR, "kasir", rute)
+    sapuan_peran_get("CASHIER", TOK_KASIR, "kasir", rute, tutup_vertikal)
     for peran_target, token, label in PERAN_TAMBAHAN:
         if token:
-            sapuan_peran_get(peran_target, token, label, rute)
+            sapuan_peran_get(peran_target, token, label, rute, tutup_vertikal)
 
     if os.environ.get("KADAI_UJI_TULIS") == "1":
         if not (BASE.startswith("http://127.0.0.1") or BASE.startswith("http://localhost")):
@@ -401,7 +581,7 @@ def main():
                         galat_p.append(f"{label} {metode} {r} HTTP 401 sesi ditolak")
                     elif pasti_larang and st != 403:
                         bocor_p.append(f"{label} {metode} {r} HTTP {st}")
-                    elif pasti_boleh and st == 403:
+                    elif pasti_boleh and st == 403 and r not in tutup_vertikal:
                         tolak_p.append(f"{label} {metode} {r} HTTP 403 padahal boleh")
             print(f"  tulis({label}): {n_p} handler terklasifikasi diuji, "
                   f"{len(galat_p)} 5xx/401, {len(bocor_p)} bocor peran, "

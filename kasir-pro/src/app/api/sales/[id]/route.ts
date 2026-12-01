@@ -41,7 +41,8 @@ export async function GET(
       },
       include: {
         cashier: { select: { id: true, name: true, email: true, role: true } },
-        outlet: { select: { id: true, name: true, address: true, phone: true } },
+        store: { select: { id: true, name: true, address: true, phone: true, taxType: true, taxRate: true } },
+        outlet: { select: { id: true, name: true, address: true, phone: true, taxType: true, taxRate: true } },
         table: { select: { tableNo: true } },
         items: {
           include: {

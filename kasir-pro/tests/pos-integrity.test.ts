@@ -131,19 +131,19 @@ test("penutupan shift dicatat sebagai SHIFT_CLOSED, bukan SALE_CREATED", () => {
 
 // --- Akuntansi: PB1 titipan negara, service charge pendapatan jasa ------------
 
-test("laba kotor menyertakan service charge tetapi tidak PB1", () => {
-  // Sale.grossProfit = (subtotal - diskon) + service charge + pembulatan - HPP
-  // Pembulatan ikut karena ia uang yang benar-benar diterima kasir.
-  assert.match(
-    sales,
-    /const grossProfit = netSubtotal[\s\S]{0,120}?\.add\(roundingAmount\)[\s\S]{0,40}?\.sub\(totalCost\)/
-  );
-  // HPP per transaksi memakai definisi yang sama: uang masuk - PB1 - HPP
-  assert.match(hpp, /grossProfit: sale\.totalAmount\.sub\(sale\.taxAmount\)\.sub\(totalHPP\)/);
+test("laba kotor menyertakan service charge & pembulatan, minus PB1", () => {
+  // Satu helper kanonik (KD-1/KD-4) dipakai penyimpanan penjualan dan HPP per
+  // transaksi: memuat service charge + pembulatan tunai, mengeluarkan PB1.
+  assert.match(sales, /const grossProfit = calculateGrossProfit\(totals, totalCost\);/);
+  assert.match(sales, /calculateGrossProfit/);
+  // HPP per transaksi memakai definisi yang sama.
+  assert.match(hpp, /grossProfit: calculateGrossProfit\(sale, totalHPP\)/);
 });
 
 test("laporan memisahkan PB1 dan service charge serta memakai omzet neto", () => {
-  assert.match(reporting, /const netRevenue = totalRevenue - taxCollected;/);
+  // Omzet neto & laba kotor kanonik lewat helper yang sama dengan grafik.
+  assert.match(reporting, /const netRevenue = rangeSales\.reduce\(/);
+  assert.match(reporting, /calculateNetRevenue\(sale\)/);
   assert.match(reporting, /taxCollected,/);
   assert.match(reporting, /serviceChargeCollected,/);
   assert.match(reporting, /netRevenue,/);

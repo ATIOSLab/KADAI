@@ -114,6 +114,7 @@ export async function ensureFinanceCategories(db: FinanceDbClient = prisma) {
         name: category.name,
         direction: category.direction,
         isSystem: false,
+        storeId: null,
       },
       select: { id: true, isActive: true },
     });
@@ -143,6 +144,16 @@ export async function getSystemFinanceCategoryId(
   db: FinanceDbClient,
   systemKey: (typeof FINANCE_SYSTEM_CATEGORY_KEYS)[keyof typeof FINANCE_SYSTEM_CATEGORY_KEYS]
 ) {
+  // Fast-path: baca dulu tanpa upsert massal di dalam transaksi Serializable
+  // (mencegah kontensi tulis lintas-tenant pada setiap checkout POS).
+  const existing = await db.financeCategory.findUnique({
+    where: { systemKey },
+    select: { id: true },
+  });
+  if (existing) {
+    return existing.id;
+  }
+
   await ensureFinanceCategories(db);
 
   const category = await db.financeCategory.findUnique({

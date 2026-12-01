@@ -9,9 +9,10 @@ import {
   applyFIFODeductions,
 } from "@/lib/fifo";
 import { generateInvoiceNumber } from "@/lib/utils";
-import { ApiBusinessError } from "@/lib/api-response";
+import { ApiBusinessError, jsonError, handleApiError } from "@/lib/api-response";
 import {
   calculateSaleTotals,
+  calculateGrossProfit,
   resolvePricingRates,
   type PricingRateSource,
   type SaleTotals,
@@ -35,7 +36,9 @@ import { getBusinessDayStart } from "@/lib/business-day";
 import { resolveDefaultOutletId } from "@/lib/outlet-resolution";
 import { evaluatePaymentPolicy } from "@/lib/payment-policy";
 import { resolveBusinessTimezone } from "@/lib/business-timezone";
+import { getTenantCapabilities } from "@/lib/tenant-capabilities";
 import { fromZonedTime } from "date-fns-tz";
+import { randomBytes } from "crypto";
 import { ZodError } from "zod";
 
 // GET /api/sales — List sales
@@ -163,6 +166,8 @@ const SALE_RESPONSE_INCLUDE = {
     },
   },
   cashier: { select: { id: true, name: true } },
+  store: { select: { id: true, name: true, address: true, phone: true, taxType: true, taxRate: true } },
+  outlet: { select: { id: true, name: true, address: true, phone: true, taxType: true, taxRate: true } },
   table: true,
   cateringPayments: {
     orderBy: { paidAt: "asc" as const },
@@ -271,21 +276,43 @@ export async function POST(request: NextRequest) {
 
     // Zona bisnis: dasar penomoran invoice & jendela harian (bukan jam server UTC)
     const timezone = await resolveBusinessTimezone();
+    const tenantCapabilities = await getTenantCapabilities(scope.storeId);
 
     const body = await request.json();
     const data = checkoutSchema.parse(body);
 
-    // Isolasi tenant: cabang (outlet) yang dipilih klien wajib milik tenant pemanggil
+    // Isolasi tenant: cabang (outlet), meja (table), dan pelanggan (customer)
+    // yang dipilih klien WAJIB divalidasi milik tenant pemanggil SEBELUM transaksi dibuat.
     if (data.outletId) {
       const ownedOutlet = await prisma.outlet.findFirst({
         where: { id: data.outletId, storeId: scope.storeId },
         select: { id: true },
       });
       if (!ownedOutlet) {
-        return NextResponse.json(
-          { error: "Cabang tidak ditemukan pada tenant Anda" },
-          { status: 404 }
-        );
+        return jsonError("Cabang tidak ditemukan pada tenant Anda", 404, undefined, "OUTLET_NOT_FOUND");
+      }
+    }
+
+    if (data.tableId) {
+      const ownedTable = await prisma.restaurantTable.findFirst({
+        where: {
+          id: data.tableId,
+          outlet: { storeId: scope.storeId },
+        },
+        select: { id: true },
+      });
+      if (!ownedTable) {
+        return jsonError("Meja tidak ditemukan pada tenant Anda", 404, undefined, "TABLE_NOT_FOUND");
+      }
+    }
+
+    if (data.customerId) {
+      const ownedCustomer = await prisma.customer.findFirst({
+        where: { id: data.customerId, storeId: scope.storeId },
+        select: { id: true },
+      });
+      if (!ownedCustomer) {
+        return jsonError("Pelanggan tidak ditemukan pada tenant Anda", 404, undefined, "CUSTOMER_NOT_FOUND");
       }
     }
 
@@ -347,7 +374,7 @@ export async function POST(request: NextRequest) {
       prisma.$transaction(async (tx) => {
       // Resolve effective outlet, costing method, and kitchen workflow
       let effectiveOutletId = data.outletId || null;
-      let outletPricing: PricingRateSource | null = null;
+      let outletPricing: (PricingRateSource & { taxType?: string | null }) | null = null;
       if (!effectiveOutletId) {
         effectiveOutletId = await resolveDefaultOutletId(tx, {
           storeId: scope.storeId,
@@ -360,7 +387,7 @@ export async function POST(request: NextRequest) {
       });
       let effectiveCostingMethod: "FIFO" | "FEFO" | "AVERAGE" = (store?.costingMethod as any) || "FIFO";
       let effectiveKitchenWorkflow: "DIRECT_SERVE" | "KITCHEN_DISPATCH" | "HYBRID" =
-        store?.kitchenWorkflow || "KITCHEN_DISPATCH";
+        store?.kitchenWorkflow || "DIRECT_SERVE";
 
       if (effectiveOutletId) {
         const targetOutlet = await tx.outlet.findUnique({
@@ -368,6 +395,7 @@ export async function POST(request: NextRequest) {
           select: {
             costingMethod: true,
             kitchenWorkflow: true,
+            taxType: true,
             // Tarif per cabang: halaman Cabang adalah satu-satunya tempat
             // PB1 & service charge bisa diatur, jadi cabang yang menang.
             taxRate: true,
@@ -411,60 +439,29 @@ export async function POST(request: NextRequest) {
           throw new ApiBusinessError("Produk tidak tersedia", 409, "PRODUCT_INACTIVE");
         }
 
-        if (product.productType === "MANUFACTURED" && product.recipesAsParent.length > 0) {
-          // F&B Manufactured Product with Recipe (e.g. Makanan, Kopi)
-          // Deduct from raw material ingredients' batches
-          let itemCost = new Decimal(0);
-          const rawAllocations: any[] = [];
-
-          for (const recipe of product.recipesAsParent) {
-            const qtyNeeded = Math.ceil(
-              Number(recipe.quantityNeeded) * item.quantity * (1 + Number(recipe.wastagePercent) / 100)
-            );
-            if (qtyNeeded > 0) {
-              const rawFifo = await processFIFODeduction(tx, recipe.ingredientId, qtyNeeded, {
-                outletId: effectiveOutletId,
-                method: effectiveCostingMethod,
-              });
-              itemCost = itemCost.add(rawFifo.totalCost);
-              rawAllocations.push(...rawFifo.allocations);
-              await applyFIFODeductions(tx, rawFifo.allocations);
-            }
-          }
-
-          // Manufactured prices must also come from the server, never the POS body.
-          const priceBatch = await tx.productBatch.findFirst({
+        if (product.productType === "SERVICE") {
+          // Produk Jasa (SERVICE): tidak memerlukan stok fisik maupun pemotongan batch.
+          // Harga jual tetap bersumber dari server (batch harga terbaru/aktif), bukan body POS.
+          const servicePriceBatch = await tx.productBatch.findFirst({
             where: {
               productId: product.id,
-              remainingQty: { gt: 0 },
+              sellingPrice: { gt: 0 },
               ...(effectiveOutletId ? { OR: [{ outletId: effectiveOutletId }, { outletId: null }] } : {}),
             },
-            orderBy: { purchaseDate: "asc" },
+            orderBy: { createdAt: "desc" },
           });
-          if (!priceBatch) {
+          if (!servicePriceBatch) {
             throw new ApiBusinessError(
-              "Harga produk belum tersedia",
+              `Harga layanan "${product.name}" belum diatur`,
               409,
               "PRICE_UNAVAILABLE"
             );
           }
 
-          // Stok PRODUK JADI ikut berkurang (FIFO). Sebelumnya hanya bahan baku
-          // yang terpotong sehingga angka inventori produk manufaktur tidak pernah
-          // turun walau terjual berkali-kali (stok fisik != sistem).
-          const finishedFifo = await processFIFODeduction(tx, product.id, item.quantity, {
-            outletId: effectiveOutletId,
-            method: effectiveCostingMethod,
-          });
-          if (finishedFifo.allocations.length > 0) {
-            await applyFIFODeductions(tx, finishedFifo.allocations);
-            // Alokasi produk jadi ikut disimpan ke saleItem.batchAllocations agar
-            // void memulihkan stok bahan baku DAN produk jadi secara konsisten.
-            rawAllocations.push(...finishedFifo.allocations);
-          }
-
-          const unitSellingPrice = priceBatch.sellingPrice;
+          const unitSellingPrice = servicePriceBatch.sellingPrice;
+          const unitCostPrice = servicePriceBatch.costPrice;
           const lineRevenue = unitSellingPrice.mul(item.quantity);
+          const lineCost = unitCostPrice.mul(item.quantity);
           const itemDiscount = new Decimal(item.discountAmount || 0);
           const itemTotalPrice = lineRevenue.sub(itemDiscount);
 
@@ -473,14 +470,109 @@ export async function POST(request: NextRequest) {
             quantity: item.quantity,
             unitPrice: unitSellingPrice,
             totalPrice: itemTotalPrice,
-            totalCost: itemCost,
+            totalCost: lineCost,
             discountAmount: item.discountAmount || 0,
-            allocations: rawAllocations,
+            allocations: [],
           });
 
-          totalCost = totalCost.add(itemCost);
+          totalCost = totalCost.add(lineCost);
           subtotal = subtotal.add(lineRevenue);
           itemDiscountTotal = itemDiscountTotal.add(itemDiscount);
+        } else if (product.productType === "MANUFACTURED" && product.recipesAsParent.length > 0) {
+          // F&B / Produk Ber-Resep (BOM): pisahkan pre-batched vs made-to-order
+          // agar tidak terjadi pemotongan bahan baku GANDA (FND-02).
+          // Jika tersedia batch hasil produksi (/produce, awalan PROD-), bahan baku
+          // sudah dipotong saat produksi -> cukup potong stok produk jadi & pakai HPP batch tsb.
+          const preProducedBatch = await tx.productBatch.findFirst({
+            where: {
+              productId: product.id,
+              batchNumber: { startsWith: "PROD-" },
+              remainingQty: { gt: 0 },
+              ...(effectiveOutletId ? { OR: [{ outletId: effectiveOutletId }, { outletId: null }] } : {}),
+            },
+            orderBy: { purchaseDate: "asc" },
+          });
+
+          if (preProducedBatch) {
+            const fifoResult = await processFIFODeduction(tx, product.id, item.quantity, {
+              outletId: effectiveOutletId,
+              method: effectiveCostingMethod,
+            });
+            await applyFIFODeductions(tx, fifoResult.allocations);
+
+            const itemDiscount = new Decimal(item.discountAmount || 0);
+            const itemTotalPrice = fifoResult.totalRevenue.sub(itemDiscount);
+
+            processedItems.push({
+              productId: item.productId,
+              quantity: item.quantity,
+              unitPrice: fifoResult.averageSellingPrice,
+              totalPrice: itemTotalPrice,
+              totalCost: fifoResult.totalCost,
+              discountAmount: item.discountAmount || 0,
+              allocations: fifoResult.allocations,
+            });
+
+            totalCost = totalCost.add(fifoResult.totalCost);
+            subtotal = subtotal.add(fifoResult.totalRevenue);
+            itemDiscountTotal = itemDiscountTotal.add(itemDiscount);
+          } else {
+            // Made-to-order: potong stok bahan baku sesuai resep (BOM) saat checkout.
+            // Tidak memaksa stok produk jadi agar kafe/resto racik langsung tidak macet.
+            let itemCost = new Decimal(0);
+            const rawAllocations: any[] = [];
+
+            for (const recipe of product.recipesAsParent) {
+              const qtyNeeded = Math.ceil(
+                Number(recipe.quantityNeeded) * item.quantity * (1 + Number(recipe.wastagePercent) / 100)
+              );
+              if (qtyNeeded > 0) {
+                const rawFifo = await processFIFODeduction(tx, recipe.ingredientId, qtyNeeded, {
+                  outletId: effectiveOutletId,
+                  method: effectiveCostingMethod,
+                });
+                itemCost = itemCost.add(rawFifo.totalCost);
+                rawAllocations.push(...rawFifo.allocations);
+                await applyFIFODeductions(tx, rawFifo.allocations);
+              }
+            }
+
+            // Harga jual tetap wajib bersumber dari server (batch referensi terbaru/aktif).
+            const priceBatch = await tx.productBatch.findFirst({
+              where: {
+                productId: product.id,
+                sellingPrice: { gt: 0 },
+                ...(effectiveOutletId ? { OR: [{ outletId: effectiveOutletId }, { outletId: null }] } : {}),
+              },
+              orderBy: { createdAt: "desc" },
+            });
+            if (!priceBatch) {
+              throw new ApiBusinessError(
+                "Harga produk belum tersedia",
+                409,
+                "PRICE_UNAVAILABLE"
+              );
+            }
+
+            const unitSellingPrice = priceBatch.sellingPrice;
+            const lineRevenue = unitSellingPrice.mul(item.quantity);
+            const itemDiscount = new Decimal(item.discountAmount || 0);
+            const itemTotalPrice = lineRevenue.sub(itemDiscount);
+
+            processedItems.push({
+              productId: item.productId,
+              quantity: item.quantity,
+              unitPrice: unitSellingPrice,
+              totalPrice: itemTotalPrice,
+              totalCost: itemCost,
+              discountAmount: item.discountAmount || 0,
+              allocations: rawAllocations,
+            });
+
+            totalCost = totalCost.add(itemCost);
+            subtotal = subtotal.add(lineRevenue);
+            itemDiscountTotal = itemDiscountTotal.add(itemDiscount);
+          }
         } else {
           // Standard Retail Finished Good deduction (FIFO or AVERAGE)
           const fifoResult = item.selectedBatchId
@@ -560,7 +652,7 @@ export async function POST(request: NextRequest) {
           "INVALID_DISCOUNT"
         );
       }
-      const { netSubtotal, serviceCharge, taxAmount, roundingAmount, totalAmount } = totals;
+      const { serviceCharge, taxAmount, roundingAmount, totalAmount } = totals;
       if (processedItems.some((item) => item.totalPrice.isNegative())) {
         throw new ApiBusinessError(
           "Diskon melebihi nilai transaksi",
@@ -593,7 +685,12 @@ export async function POST(request: NextRequest) {
             "DISCOUNT_APPROVAL_REQUIRED"
           );
         }
-        const pinCheck = await verifySupervisorPin(data.supervisorPin, clientIp, scope.storeId);
+        const pinCheck = await verifySupervisorPin(
+          data.supervisorPin,
+          clientIp,
+          scope.storeId,
+          sessionUser.id
+        );
         if (!pinCheck.valid) {
           throw new ApiBusinessError(
             pinCheck.error || "PIN Supervisor tidak valid",
@@ -745,16 +842,19 @@ export async function POST(request: NextRequest) {
         cateringPaidAmount = cateringDeposit;
       }
 
-      // Laba kotor = pendapatan usaha dikurangi HPP. Service charge adalah
-      // pendapatan jasa milik usaha, jadi ikut dihitung; PB1 tidak, karena
-      // uang itu titipan negara dan hanya lewat di kas.
-      // Pembulatan tunai adalah uang yang benar-benar diterima kasir, jadi ikut
-      // dihitung. Tanpa ini laba kotor + HPP tidak akan pernah sama dengan
-      // omzet neto (selisih sebesar total pembulatan pada laporan).
-      const grossProfit = netSubtotal
-        .add(serviceCharge)
-        .add(roundingAmount)
-        .sub(totalCost);
+      // Laba kotor kanonik (KD-1/KD-4): satu helper dipakai penyimpanan, KPI,
+      // grafik, rekap pajak, dan dashboard. Memuat service charge (pendapatan
+      // jasa) dan pembulatan tunai (uang yang diterima kasir), serta
+      // mengeluarkan PB1 (mode inklusif: PB1 terkandung ikut dikurangkan)
+      // supaya laporan aditif dan tidak ada rumus duplikat.
+      const grossProfit = calculateGrossProfit(totals, totalCost);
+
+      // Snapshot pajak historis agar perubahan konfigurasi tarif di masa depan
+      // tidak pernah mengubah struk atau laporan transaksi lama.
+      const effectiveTaxTypeSnapshot =
+        pricingRates.taxRate > 0
+          ? (outletPricing?.taxType ?? store?.taxType ?? "CUSTOM")
+          : "NONE";
 
       // 5. Create sale record
       const sale = await tx.sale.create({
@@ -772,6 +872,10 @@ export async function POST(request: NextRequest) {
           shiftId: openShift?.id ?? null,
           serviceCharge,
           taxAmount,
+          taxTypeSnapshot: effectiveTaxTypeSnapshot,
+          taxRateSnapshot: new Decimal(pricingRates.taxRate),
+          taxInclusiveSnapshot: pricingRates.taxInclusive,
+          serviceChargeRateSnapshot: new Decimal(pricingRates.serviceChargeRate),
           roundingAmount,
           totalAmount,
           paidAmount,
@@ -834,11 +938,11 @@ export async function POST(request: NextRequest) {
 
       // 6. Update table occupancy if dine-in
       if (data.tableId) {
-        // Isolasi tenant: meja wajib milik outlet tenant pemanggil
+        // Isolasi tenant: meja wajib milik outlet tenant pemanggil (bukan outletId: null lintas tenant)
         const ownedTable = await tx.restaurantTable.findFirst({
           where: {
             id: data.tableId,
-            OR: [{ outlet: { storeId: scope.storeId } }, { outletId: null }],
+            outlet: { storeId: scope.storeId },
           },
           select: { id: true },
         });
@@ -850,10 +954,11 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      // 7. Route to Kitchen Display System (KDS) according to KitchenWorkflow
+      // 7. Route to Kitchen Display System (KDS) ONLY when KDS capability is active
       const shouldDispatchKDS =
-        effectiveKitchenWorkflow === "KITCHEN_DISPATCH" ||
-        (effectiveKitchenWorkflow === "HYBRID" && (data.orderType || "DINE_IN") === "DINE_IN");
+        tenantCapabilities.kitchenDisplay &&
+        (effectiveKitchenWorkflow === "KITCHEN_DISPATCH" ||
+          (effectiveKitchenWorkflow === "HYBRID" && (data.orderType || "DINE_IN") === "DINE_IN"));
 
       if (shouldDispatchKDS) {
         const kitchenItems = sale.items.filter(
@@ -904,45 +1009,106 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      const saleCategoryId = await getSystemFinanceCategoryId(
-        tx,
-        FINANCE_SYSTEM_CATEGORY_KEYS.SALE_INCOME
-      );
+      // Buku Kas berbasis kas riil (Cash-Basis):
+      //  - Penjualan lunas (CASH/QRIS/BANK_TRANSFER/E_WALLET): catat totalAmount.
+      //  - Booking catering (TEMPO + DP): catat hanya uang muka (cateringDeposit > 0);
+      //    cicilan/pelunasan berikutnya dicatat saat uang benar-benar masuk (/catering-payment).
+      //  - Penjualan TEMPO biasa (termasuk Laundry TEMPO bayar saat ambil): 0 kas masuk
+      //    saat checkout -> mencegah double-counting saat pelunasan nanti (FND-03, FND-04).
+      const cashReceivedAtCheckout =
+        data.paymentType === "TEMPO"
+          ? isCateringBooking
+            ? cateringDeposit
+            : new Decimal(0)
+          : totalAmount;
 
-      await tx.financeEntry.create({
-        data: {
-          amount: totalAmount,
-          direction: "IN",
-          source: "SALE",
-          title: `Penjualan ${sale.invoiceNumber}`,
-          notes: sale.notes,
-          entryDate: sale.createdAt,
-          categoryId: saleCategoryId,
-          createdByUserId: sessionUser.id,
-          saleId: sale.id,
-          storeId: scope.storeId,
-        },
-      });
+      if (cashReceivedAtCheckout.greaterThan(0)) {
+        const saleCategoryId = await getSystemFinanceCategoryId(
+          tx,
+          FINANCE_SYSTEM_CATEGORY_KEYS.SALE_INCOME
+        );
 
-      // 8. Update customer CRM stats
+        await tx.financeEntry.create({
+          data: {
+            amount: cashReceivedAtCheckout,
+            direction: "IN",
+            source: "SALE",
+            title: isCateringBooking
+              ? `DP Katering ${sale.invoiceNumber}`
+              : `Penjualan ${sale.invoiceNumber}`,
+            notes: sale.notes,
+            entryDate: sale.createdAt,
+            categoryId: saleCategoryId,
+            createdByUserId: sessionUser.id,
+            saleId: sale.id,
+            storeId: scope.storeId,
+          },
+        });
+      }
+
+      // 8. Update customer CRM stats (poin loyalitas hanya bertambah jika kapabilitas aktif)
+      let resolvedCustomer: { id: string; name: string; phone: string | null } | null = null;
       if (data.customerId) {
         // Isolasi tenant: pelanggan (CRM) wajib milik tenant pemanggil
         const ownedCustomer = await tx.customer.findFirst({
           where: { id: data.customerId, storeId: scope.storeId },
-          select: { id: true },
+          select: { id: true, name: true, phone: true },
         });
         if (ownedCustomer) {
-          const loyaltyEarned = Math.floor(Number(totalAmount) / 10000);
+          resolvedCustomer = ownedCustomer;
+          const loyaltyEarned = tenantCapabilities.customerLoyalty
+            ? Math.floor(Number(totalAmount) / 10000)
+            : 0;
           await tx.customer.update({
             where: { id: data.customerId },
             data: {
               totalSpent: { increment: totalAmount },
               visitCount: { increment: 1 },
-              loyaltyPoints: { increment: loyaltyEarned },
+              ...(loyaltyEarned > 0 ? { loyaltyPoints: { increment: loyaltyEarned } } : {}),
               lastVisitAt: new Date(),
             },
           });
         }
+      }
+
+      // 9. Vertical Laundry: buat tiket pengerjaan laundry agar otomatis tampil di stasiun /laundry & /lacak/[token]
+      if (store?.businessType === "LAUNDRY" && !isCateringBooking) {
+        const totalItemsQty = sale.items.reduce((sum, item) => sum + item.quantity, 0);
+        const kiloanWeight = sale.items.reduce((sum, item) => {
+          return item.product.unit?.toLowerCase() === "kg" ? sum + item.quantity : sum;
+        }, 0);
+        const isExpress = sale.items.some((item) =>
+          /express|kilat|24/i.test(item.product.name)
+        );
+        const estimatedDoneAt = new Date(
+          Date.now() + (isExpress ? 24 : 48) * 60 * 60 * 1000
+        );
+        const isTempo = data.paymentType === "TEMPO";
+        const downPayment = isTempo ? new Decimal(0) : totalAmount;
+        const remainingAmount = isTempo ? totalAmount : new Decimal(0);
+        const jobCode = `LND-${sale.invoiceNumber.replace(/^INV-/, "")}-${randomBytes(2).toString("hex").toUpperCase()}`;
+
+        await tx.laundryJobOrder.create({
+          data: {
+            jobCode,
+            serviceType: kiloanWeight > 0 ? "KILOAN" : "SATUAN",
+            status: "RECEIVED",
+            paymentStatus: isTempo ? "UNPAID" : "PAID_FULL",
+            weightKg: kiloanWeight > 0 ? new Decimal(kiloanWeight) : null,
+            itemCount: totalItemsQty > 0 ? totalItemsQty : null,
+            specialNotes: data.notes?.trim() || null,
+            estimatedDoneAt,
+            totalAmount,
+            downPayment,
+            remainingAmount,
+            saleId: sale.id,
+            outletId: effectiveOutletId,
+            customerId: resolvedCustomer?.id ?? null,
+            customerName: data.customerName?.trim() || resolvedCustomer?.name || "Pelanggan Walk-in",
+            customerPhone: resolvedCustomer?.phone ?? null,
+            handledById: sessionUser.id,
+          },
+        });
       }
 
       return sale;
@@ -955,14 +1121,23 @@ export async function POST(request: NextRequest) {
         throw error;
       }
       // Dua permintaan identik masuk hampir bersamaan (kasir menekan Bayar dua
-      // kali, atau pengiriman ulang otomatis). Yang kalah menabrak indeks unik:
-      // jawabannya bukan "gagal", melainkan transaksi yang sudah dibuat kembarnya.
+      // kali, atau pengiriman ulang otomatis). Yang kalah menabrak indeks unik
+      // KOMPOSIT (storeId, idempotencyKey): jawabannya bukan "gagal", melainkan
+      // transaksi yang sudah dibuat kembarnya.
       const kembar = await prisma.sale.findFirst({
         where: { idempotencyKey, storeId: scope.storeId },
         include: SALE_RESPONSE_INCLUDE,
       });
       if (!kembar) {
-        throw error;
+        // Kunci unik per tenant: tabrakan yang lolos sampai di sini hanya bisa
+        // datang dari toko yang sama. Pesannya harus jujur menyebut kunci yang
+        // sudah dipakai di toko ini - bukan "nomor transaksi bentrok" yang
+        // menyesatkan (dulu itu menutupi tabrakan lintas-tenant yang keliru).
+        throw new ApiBusinessError(
+          "Kunci idempotensi sudah dipakai pada toko ini",
+          409,
+          "IDEMPOTENCY_KEY_CONFLICT"
+        );
       }
       return NextResponse.json(
         { success: true, data: redactCosts(kembar, sessionUser.role) },
@@ -1011,11 +1186,13 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(finalPayload, { status: 201 });
   } catch (error) {
     console.error("POST /api/sales error:", error);
+    // R-041 (LOGIC_AUDIT@LG-007): semua jalur error memakai amplop kanonik
+    // `jsonError` ({ success: false, error, code }) yang sama dengan route lain,
+    // supaya konsumen API tidak perlu mengenali dua bentuk respons berbeda.
     if (error instanceof ZodError) {
-      return NextResponse.json(
-        { error: error.issues[0]?.message ?? "Data checkout tidak valid" },
-        { status: 400 }
-      );
+      // Jalur validasi disamakan penuh dengan route lain via `handleApiError`
+      // (400 + code "VALIDATION_ERROR" + details per kolom).
+      return handleApiError(error, "POST /api/sales");
     }
     // ApiBusinessError sudah membawa status + kode (409 INSUFFICIENT_STOCK,
     // 404 PRODUCT_NOT_FOUND, ...) beserta pesan yang menyebut sisa stok. Jangan
@@ -1061,6 +1238,17 @@ export async function POST(request: NextRequest) {
         : status === 500
           ? "Gagal membuat transaksi"
           : message;
-    return NextResponse.json({ error: clientMessage }, { status });
+    // Kode alasan tetap dilampirkan walau jenis kesalahan hanya bisa dikenali
+    // dari teksnya, supaya amplop identik dengan `jsonError`/`handleApiError`.
+    const code = isStockError
+      ? "INSUFFICIENT_STOCK"
+      : isNotFound
+        ? "NOT_FOUND"
+        : isConflict
+          ? "CONFLICT"
+          : isUnavailable
+            ? "PRODUCT_UNAVAILABLE"
+            : "INTERNAL_ERROR";
+    return jsonError(clientMessage, status, undefined, code);
   }
 }

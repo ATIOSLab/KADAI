@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { formatCurrency } from "@/lib/utils";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, ApiError } from "@/lib/api";
 import {
   Receipt,
   Printer,
@@ -104,9 +104,11 @@ export function ShiftDialog({
       soundEffects.playCashRegisterDing();
       toast.success("Shift kasir dibuka");
       await loadSummary();
-    } catch {
+    } catch (error) {
       soundEffects.playWarningBuzz();
-      toast.error("Gagal membuka shift kasir");
+      toast.error(
+        error instanceof ApiError ? error.message : "Gagal membuka shift kasir"
+      );
     } finally {
       setLoading(false);
     }
@@ -122,15 +124,17 @@ export function ShiftDialog({
   const numStartingCash = parseFloat(startingCash) || 0;
   const cashSalesTotal = data?.salesByPayment.CASH.total || 0;
   const cashRefunds = data?.totalCashRefunds || 0;
-  // Server yang menghitung kas diharapkan (termasuk refund tunai dari transaksi
-  // shift sebelumnya); rumus lokal hanya cadangan saat rekap belum punya shift.
+  const shiftTerbuka = Boolean(data?.shift?.id);
+  // Server yang menghitung kas diharapkan saat shift sudah dibuka (termasuk refund tunai
+  // dari transaksi shift sebelumnya); saat belum dibuka, hitung dinamis dari modal awal input.
   const expectedCashDrawer =
-    typeof data?.expectedCash === "number"
+    shiftTerbuka && typeof data?.expectedCash === "number"
       ? data.expectedCash
       : numStartingCash + cashSalesTotal - cashRefunds;
-  const numActualCash = parseFloat(actualCash) || 0;
+  const parsedActualCash = Number(actualCash);
+  const hasActualCash = actualCash.trim() !== "" && Number.isFinite(parsedActualCash) && parsedActualCash >= 0;
+  const numActualCash = hasActualCash ? parsedActualCash : 0;
   const cashVariance = numActualCash - expectedCashDrawer;
-  const shiftTerbuka = Boolean(data?.shift?.id);
 
   const handlePrint = () => {
     soundEffects.playScannerBeep();
@@ -138,14 +142,14 @@ export function ShiftDialog({
   };
 
   const handleCloseShift = async () => {
-    if (!actualCash) {
-      toast.error("Masukkan jumlah fisik uang tunai di laci");
+    if (!hasActualCash) {
+      toast.error("Masukkan jumlah fisik uang tunai di laci (0 atau lebih)");
       return;
     }
 
     try {
       setLoading(true);
-      const res = await apiFetch<{ data: any }>("/api/pos/shift-summary", {
+      const res = await apiFetch<{ data: ShiftSummaryData }>("/api/pos/shift-summary", {
         method: "POST",
         body: {
           startingCash: numStartingCash,
@@ -154,12 +158,17 @@ export function ShiftDialog({
         },
       });
 
+      if (res?.data) {
+        setData(res.data);
+      }
       soundEffects.playCashRegisterDing();
       setClosingSuccess(true);
       toast.success("Shift kasir resmi ditutup (Z-Report tersimpan)");
-    } catch {
+    } catch (error) {
       soundEffects.playWarningBuzz();
-      toast.error("Gagal menutup shift");
+      toast.error(
+        error instanceof ApiError ? error.message : "Gagal menutup shift"
+      );
     } finally {
       setLoading(false);
     }
@@ -299,8 +308,30 @@ export function ShiftDialog({
                     </span>
                   </div>
 
+                  <div className="p-2 rounded-lg bg-indigo-50/60 border border-indigo-200">
+                    <span className="text-indigo-800 font-bold block">📲 E-Wallet</span>
+                    <span className="font-mono font-bold text-slate-900">
+                      {formatCurrency(data.salesByPayment.E_WALLET?.total ?? 0)}
+                    </span>
+                    <span className="text-[10px] text-muted-foreground block">
+                      {data.salesByPayment.E_WALLET?.count ?? 0} Transaksi
+                    </span>
+                  </div>
+
+                  {(data.salesByPayment.TEMPO?.count ?? 0) > 0 && (
+                    <div className="p-2 rounded-lg bg-slate-100 border border-slate-300">
+                      <span className="text-slate-800 font-bold block">🧾 Tempo / Piutang</span>
+                      <span className="font-mono font-bold text-slate-900">
+                        {formatCurrency(data.salesByPayment.TEMPO?.total ?? 0)}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground block">
+                        {data.salesByPayment.TEMPO?.count ?? 0} Transaksi
+                      </span>
+                    </div>
+                  )}
+
                   <div className="p-2 rounded-lg bg-amber-50/60 border border-amber-200">
-                    <span className="text-amber-800 font-bold block">🏦 Pajak Resto (PB1)</span>
+                    <span className="text-amber-800 font-bold block">🏦 Pajak & Diskon</span>
                     <span className="font-mono font-bold text-slate-900">
                       {formatCurrency(data.totalTax)}
                     </span>
@@ -405,6 +436,12 @@ export function ShiftDialog({
             </div>
 
             <div className="py-2 border-b border-dashed border-black space-y-1 text-[11px]">
+              {data?.shift?.number && (
+                <div className="flex justify-between font-bold">
+                  <span>No. Z-Report:</span>
+                  <span>{data.shift.number}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span>Tanggal/Jam:</span>
                 <span>{new Date().toLocaleString("id-ID")}</span>
@@ -437,7 +474,17 @@ export function ShiftDialog({
                 <span>{formatCurrency(data?.salesByPayment.BANK_TRANSFER.total ?? 0)}</span>
               </div>
               <div className="flex justify-between">
-                <span>- Pajak PB1 10%:</span>
+                <span>- E-Wallet:</span>
+                <span>{formatCurrency(data?.salesByPayment.E_WALLET?.total ?? 0)}</span>
+              </div>
+              {(data?.salesByPayment.TEMPO?.count ?? 0) > 0 && (
+                <div className="flex justify-between">
+                  <span>- Tempo / Piutang:</span>
+                  <span>{formatCurrency(data?.salesByPayment.TEMPO?.total ?? 0)}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span>- Pajak:</span>
                 <span>{formatCurrency(data?.totalTax ?? 0)}</span>
               </div>
             </div>
@@ -447,13 +494,17 @@ export function ShiftDialog({
                 <span>Modal Awal Kas:</span>
                 <span>{formatCurrency(numStartingCash)}</span>
               </div>
+              <div className="flex justify-between">
+                <span>Kas Diharapkan:</span>
+                <span>{formatCurrency(expectedCashDrawer)}</span>
+              </div>
               <div className="flex justify-between font-bold">
                 <span>Total Kas Fisik:</span>
-                <span>{formatCurrency(numActualCash || expectedCashDrawer)}</span>
+                <span>{formatCurrency(hasActualCash ? numActualCash : expectedCashDrawer)}</span>
               </div>
               <div className="flex justify-between">
                 <span>Selisih Kas:</span>
-                <span>{formatCurrency(cashVariance)}</span>
+                <span>{formatCurrency(hasActualCash ? cashVariance : 0)}</span>
               </div>
             </div>
 
@@ -487,7 +538,7 @@ export function ShiftDialog({
             <Button
               size="sm"
               onClick={handleCloseShift}
-              disabled={loading || !actualCash}
+              disabled={loading || !hasActualCash}
               className="text-xs font-bold bg-primary text-primary-foreground shadow-sm"
             >
               <Lock className="size-3.5 mr-1" />

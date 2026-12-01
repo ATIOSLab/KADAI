@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { redactCosts } from "@/app/api/_lib/access";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createBatchSchema } from "@/lib/validators/batch";
@@ -51,6 +52,20 @@ export async function POST(request: NextRequest) {
 
     if (!product) {
       return NextResponse.json({ error: "Produk tidak ditemukan" }, { status: 404 });
+    }
+
+    // Isolasi tenant: pemasok yang dipilih klien wajib milik tenant pemanggil
+    if (data.supplierId) {
+      const ownedSupplier = await prisma.supplier.findFirst({
+        where: { id: data.supplierId, storeId: scope.storeId },
+        select: { id: true },
+      });
+      if (!ownedSupplier) {
+        return NextResponse.json(
+          { error: "Pemasok tidak ditemukan pada tenant Anda" },
+          { status: 404 }
+        );
+      }
     }
 
     // Cabang penerima stok: eksplisit dari klien, kalau tidak ada pakai cabang
@@ -207,6 +222,13 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
+    if (!hasRequiredRole(sessionUser.role, INVENTORY_ROLES)) {
+      return NextResponse.json(
+        { error: "Role Anda tidak dapat mengakses data batch & HPP" },
+        { status: 403 }
+      );
+    }
+
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return NextResponse.json({ error: scope.message }, { status: scope.status });
@@ -215,8 +237,18 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
     const productId = searchParams.get("productId") || undefined;
     const hasRemaining = searchParams.get("hasRemaining");
-    const page = parseInt(searchParams.get("page") || "1");
-    const limit = parseInt(searchParams.get("limit") || "20");
+    const page = Number(searchParams.get("page") || "1");
+    const limit = Number(searchParams.get("limit") || "20");
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > 100000 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      return NextResponse.json({ error: "Pagination tidak valid" }, { status: 400 });
+    }
 
     const where = {
       product: { storeId: scope.storeId },
@@ -236,7 +268,7 @@ export async function GET(request: NextRequest) {
     ]);
 
     return NextResponse.json({
-      data: batches,
+      data: redactCosts(batches, sessionUser.role),
       pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
     });
   } catch (error) {

@@ -10,8 +10,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { StatCard } from "@/components/shared/stat-card";
 import { PageHeader } from "@/components/shared/page-header";
 import { StatusBadge } from "@/components/shared/status-badge";
+import { ErrorState } from "@/components/shared/error-state";
+import { EmptyState } from "@/components/shared/empty-state";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogBody } from "@/components/ui/dialog";
-import { apiFetch } from "@/lib/api";
+import { apiFetch, ApiError } from "@/lib/api";
 import { formatCurrency } from "@/lib/utils";
 import { toast } from "sonner";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -137,6 +139,7 @@ const flagSummary = (limits: PlanLimits): string[] => {
 export default function PlatformPlansPage() {
   const [plans, setPlans] = useState<PlanItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<PlanItem | null>(null);
   const [form, setForm] = useState<PlanForm>(emptyForm);
@@ -145,10 +148,13 @@ export default function PlatformPlansPage() {
 
   const load = useCallback(async () => {
     try {
+      setLoadError(null);
       const res = await apiFetch<{ data: PlanItem[] }>("/api/platform/plans");
       setPlans((res.data || []).map(normalizePlan));
-    } catch {
-      // halaman hanya untuk SUPER_ADMIN
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Gagal memuat daftar paket langganan";
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -276,6 +282,7 @@ export default function PlatformPlansPage() {
           value={loading ? "—" : activeCount}
           description="Tampil di landing & internal"
           icon={Power}
+          badge="Aktif"
           badgeVariant="success"
         />
         <StatCard
@@ -283,6 +290,7 @@ export default function PlatformPlansPage() {
           value={loading ? "—" : plans.length - activeCount}
           description="Tidak ditawarkan ke tenant baru"
           icon={RotateCcw}
+          badge="Nonaktif"
           badgeVariant="warning"
         />
       </div>
@@ -299,10 +307,14 @@ export default function PlatformPlansPage() {
                 <Skeleton key={index} className="h-16 w-full" />
               ))}
             </div>
+          ) : loadError ? (
+            <ErrorState message={loadError} onRetry={() => void load()} />
           ) : plans.length === 0 ? (
-            <p className="py-10 text-center text-sm text-text-muted">
-              Belum ada paket langganan.
-            </p>
+            <EmptyState
+              icon={Tags}
+              title="Belum ada paket langganan"
+              description="Paket langganan platform akan tampil di sini setelah dikonfigurasi."
+            />
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -540,7 +552,14 @@ export default function PlatformPlansPage() {
               </div>
 
               <div className="space-y-2">
-                <Label>Harga per Siklus (Rp)</Label>
+                <Label>
+                  Harga per Siklus (Rp)
+                  {editTarget?.code === "FREE" && (
+                    <span className="ml-2 text-xs font-normal text-muted-foreground">
+                      (Paket FREE terkunci Rp 0)
+                    </span>
+                  )}
+                </Label>
                 <div className="grid grid-cols-3 gap-3">
                   <div className="space-y-2">
                     <Label className="text-xs font-normal text-text-muted">Bulanan</Label>
@@ -548,7 +567,8 @@ export default function PlatformPlansPage() {
                       type="number"
                       min={0}
                       step={1000}
-                      value={form.monthly}
+                      disabled={editTarget?.code === "FREE"}
+                      value={editTarget?.code === "FREE" ? "0" : form.monthly}
                       onChange={(event) => setForm({ ...form, monthly: event.target.value })}
                     />
                   </div>
@@ -558,7 +578,8 @@ export default function PlatformPlansPage() {
                       type="number"
                       min={0}
                       step={1000}
-                      value={form.quarterly}
+                      disabled={editTarget?.code === "FREE"}
+                      value={editTarget?.code === "FREE" ? "0" : form.quarterly}
                       onChange={(event) => setForm({ ...form, quarterly: event.target.value })}
                     />
                   </div>
@@ -568,7 +589,8 @@ export default function PlatformPlansPage() {
                       type="number"
                       min={0}
                       step={1000}
-                      value={form.annual}
+                      disabled={editTarget?.code === "FREE"}
+                      value={editTarget?.code === "FREE" ? "0" : form.annual}
                       onChange={(event) => setForm({ ...form, annual: event.target.value })}
                     />
                   </div>

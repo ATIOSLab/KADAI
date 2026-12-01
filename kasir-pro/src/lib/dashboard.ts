@@ -5,6 +5,7 @@ import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import { shiftIsoDate, toLocalDate } from "./business-day";
 import { prisma } from "./prisma";
 import { resolveBusinessTimezone } from "./business-timezone";
+import { calculateGrossProfit } from "./pricing-rates";
 import type {
   CategorySalesData,
   DashboardOverview,
@@ -76,7 +77,9 @@ export async function getDashboardOverview(
     prisma.sale.findMany({
       where: {
         isVoided: false,
-        ...(options.storeId ? { outlet: { storeId: options.storeId } } : {}),
+        ...(options.storeId
+          ? { OR: [{ storeId: options.storeId }, { outlet: { storeId: options.storeId } }] }
+          : {}),
         createdAt: {
           gte: startDate,
           lte: endDate,
@@ -174,9 +177,9 @@ export async function getDashboardOverview(
     const saleDateKey = toLocalDate(sale.createdAt, timezone);
     const saleRevenue = Number(sale.totalAmount);
     const saleCost = Number(sale.totalCost);
-    // Laba kotor = yang dibayar pembeli - PB1 (titipan) - HPP; identitas yang
-    // sama dengan laporan agar kartu dashboard tidak berbeda angka.
-    const saleProfit = saleRevenue - Number(sale.taxAmount) - saleCost;
+    // Laba kotor kanonik (KD-4): helper yang sama dengan laporan & rekap pajak
+    // agar kartu dashboard tidak berbeda angka.
+    const saleProfit = Number(calculateGrossProfit(sale, saleCost));
 
     const dailyEntry = dailyMap.get(saleDateKey);
     if (dailyEntry) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Plus,
   UserRound,
@@ -17,6 +17,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { StatCard } from "@/components/shared/stat-card";
 import { PageHeader } from "@/components/shared/page-header";
+import { DataTable, type DataTableColumn } from "@/components/shared/data-table";
+import { TableToolbar } from "@/components/shared/table-toolbar";
+import { paginateItems } from "@/lib/pagination";
 import { StatusBadge, ownerStatusTone } from "@/components/shared/status-badge";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogBody } from "@/components/ui/dialog";
@@ -80,6 +83,11 @@ export default function PlatformOwnersPage() {
   const [owners, setOwners] = useState<OwnerItem[]>([]);
   const [stores, setStores] = useState<StoreOption[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"ALL" | "ACTIVE" | "INACTIVE">("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<OwnerItem | null>(null);
   const [form, setForm] = useState(emptyForm);
@@ -87,6 +95,8 @@ export default function PlatformOwnersPage() {
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
     try {
       const [ownerRes, storeRes] = await Promise.all([
         apiFetch<{ data: OwnerItem[] }>("/api/platform/owners?includeInactive=true"),
@@ -95,8 +105,8 @@ export default function PlatformOwnersPage() {
       ]);
       setOwners(ownerRes.data || []);
       setStores((storeRes.data || []).map((s) => ({ id: s.storeId, name: s.storeName, tier: s.storeTier })));
-    } catch {
-      // halaman hanya untuk SUPER_ADMIN
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Gagal memuat data akun owner");
     } finally {
       setLoading(false);
     }
@@ -196,6 +206,114 @@ export default function PlatformOwnersPage() {
   const fmtDate = (iso: string | null) =>
     iso ? new Date(iso).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" }) : "—";
 
+  const filteredOwners = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return owners.filter((owner) => {
+      if (statusFilter === "ACTIVE" && !owner.isActive) return false;
+      if (statusFilter === "INACTIVE" && owner.isActive) return false;
+      if (!q) return true;
+      return (
+        owner.name.toLowerCase().includes(q) ||
+        owner.email.toLowerCase().includes(q) ||
+        (owner.store?.name ?? "").toLowerCase().includes(q)
+      );
+    });
+  }, [owners, search, statusFilter]);
+
+  const paginatedOwners = useMemo(
+    () => paginateItems(filteredOwners, page, pageSize),
+    [filteredOwners, page, pageSize]
+  );
+
+  const isFiltered = Boolean(search.trim()) || statusFilter !== "ALL";
+  const resetFilters = () => {
+    setSearch("");
+    setStatusFilter("ALL");
+    setPage(1);
+  };
+
+  const ownerColumns: DataTableColumn<OwnerItem>[] = [
+    {
+      id: "owner",
+      header: "Owner",
+      sortable: true,
+      sortValue: (o) => o.name,
+      cell: (owner) => (
+        <div>
+          <p className="font-semibold text-foreground">{owner.name}</p>
+          <p className="flex items-center gap-1 text-xs text-text-muted">
+            <Mail className="h-3 w-3 shrink-0" /> {owner.email}
+          </p>
+        </div>
+      ),
+    },
+    {
+      id: "tenant",
+      header: "Tenant",
+      sortable: true,
+      sortValue: (o) => o.store?.name ?? "",
+      cell: (owner) =>
+        owner.store ? (
+          <div className="space-y-1">
+            <p className="flex items-center gap-1 font-medium text-foreground">
+              <Building2 className="h-3.5 w-3.5 shrink-0 text-text-muted" /> {owner.store.name}
+            </p>
+            <div className="flex items-center gap-1.5 text-xs text-text-muted">
+              <Store className="h-3 w-3 shrink-0" />
+              <StatusBadge tone="muted">{owner.storeCount} tenant</StatusBadge>
+              <span>{getBusinessTypeLabel(owner.store.businessType)}</span>
+            </div>
+          </div>
+        ) : (
+          <span className="text-xs text-text-muted">Belum ditautkan</span>
+        ),
+    },
+    {
+      id: "lastLoginAt",
+      header: "Terakhir Login",
+      sortable: true,
+      sortValue: (o) => (o.lastLoginAt ? new Date(o.lastLoginAt).getTime() : 0),
+      cell: (owner) => <span className="text-text-muted tabular-nums">{fmtDate(owner.lastLoginAt)}</span>,
+    },
+    {
+      id: "status",
+      header: "Status",
+      align: "center",
+      sortable: true,
+      sortValue: (o) => (o.isActive ? 1 : 0),
+      cell: (owner) => (
+        <StatusBadge tone={ownerStatusTone(owner.isActive)}>
+          {owner.isActive ? "Aktif" : "Nonaktif"}
+        </StatusBadge>
+      ),
+    },
+    {
+      id: "actions",
+      header: "Aksi",
+      align: "right",
+      cell: (owner) => (
+        <div className="flex justify-end gap-1.5">
+          <Button variant="outline" size="sm" className="min-h-9" onClick={() => openEdit(owner)}>
+            Detail &amp; Edit
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={togglingId === owner.id}
+            onClick={() => toggleActive(owner)}
+            className={`min-h-9 ${
+              owner.isActive
+                ? "text-rose-600 border-rose-200 hover:bg-rose-50"
+                : "text-emerald-600 border-emerald-200 hover:bg-emerald-50"
+            }`}
+          >
+            {owner.isActive ? "Nonaktifkan" : "Aktifkan"}
+          </Button>
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -223,6 +341,7 @@ export default function PlatformOwnersPage() {
           description="Dapat login ke workspace"
           icon={Power}
           badgeVariant="success"
+          badge="Aktif"
         />
         <StatCard
           title="Owner Non-Aktif"
@@ -230,95 +349,74 @@ export default function PlatformOwnersPage() {
           description="Dinonaktifkan oleh platform"
           icon={RotateCcw}
           badgeVariant="warning"
+          badge="Nonaktif"
         />
       </div>
 
       <Card>
-        <CardHeader className="flex flex-row items-start justify-between space-y-0">
+        <CardHeader className="space-y-4">
           <div>
             <CardTitle className="text-sm">Daftar Akun Owner</CardTitle>
             <CardDescription>Kelola seluruh pemilik tenant KADAI dari satu tempat</CardDescription>
           </div>
-          <Button onClick={openAdd} className="gap-2">
-            <Plus className="h-4 w-4" /> Tambah Owner
-          </Button>
-        </CardHeader>
-        <CardContent>
-          {loading ? (
-            <div className="space-y-2">
-              {[...Array(5)].map((_, i) => (
-                <Skeleton key={i} className="h-12 w-full" />
+          <TableToolbar
+            searchValue={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Cari nama owner, email, atau tenant..."
+            activeFilterCount={statusFilter !== "ALL" ? 1 : 0}
+            onResetFilters={resetFilters}
+          >
+            <div className="flex items-center gap-1.5">
+              {(["ALL", "ACTIVE", "INACTIVE"] as const).map((status) => (
+                <Button
+                  key={status}
+                  type="button"
+                  size="sm"
+                  variant={statusFilter === status ? "default" : "outline"}
+                  className="h-9"
+                  onClick={() => {
+                    setStatusFilter(status);
+                    setPage(1);
+                  }}
+                >
+                  {status === "ALL" ? "Semua" : status === "ACTIVE" ? "Aktif" : "Nonaktif"}
+                </Button>
               ))}
             </div>
-          ) : owners.length === 0 ? (
-            <p className="py-10 text-center text-sm text-text-muted">
-              Belum ada akun owner. Klik &quot;Tambah Owner&quot; untuk onboarding tenant baru.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs uppercase tracking-wide text-text-muted">
-                    <th className="py-2 pr-4">Owner</th>
-                    <th className="py-2 pr-4">Tenant</th>
-                    <th className="py-2 pr-4">Terakhir Login</th>
-                    <th className="py-2 pr-4">Status</th>
-                    <th className="py-2 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {owners.map((owner) => (
-                    <tr key={owner.id} className="border-b last:border-0">
-                      <td className="py-3 pr-4">
-                        <p className="font-medium">{owner.name}</p>
-                        <p className="flex items-center gap-1 text-xs text-text-muted">
-                          <Mail className="h-3 w-3" /> {owner.email}
-                        </p>
-                      </td>
-                      <td className="py-3 pr-4">
-                        {owner.store ? (
-                          <div className="space-y-1">
-                            <p className="flex items-center gap-1 font-medium">
-                              <Building2 className="h-3 w-3 text-text-muted" /> {owner.store.name}
-                            </p>
-                            <p className="flex items-center gap-1.5 text-xs text-text-muted">
-                              <Store className="h-3 w-3" />
-                              <StatusBadge tone="muted">{owner.storeCount} tenant</StatusBadge>
-                              <span>{getBusinessTypeLabel(owner.store.businessType)}</span>
-                            </p>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-text-muted">Belum ditautkan</span>
-                        )}
-                      </td>
-                      <td className="py-3 pr-4 text-text-muted">{fmtDate(owner.lastLoginAt)}</td>
-                      <td className="py-3 pr-4">
-                        <StatusBadge tone={ownerStatusTone(owner.isActive)}>
-                          {owner.isActive ? "Aktif" : "Nonaktif"}
-                        </StatusBadge>
-                      </td>
-                      <td className="py-3 text-right">
-                        <div className="flex justify-end gap-1">
-                          <Button variant="ghost" size="sm" onClick={() => openEdit(owner)}>
-                            Detail &amp; Edit
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            disabled={togglingId === owner.id}
-                            onClick={() => toggleActive(owner)}
-                            className={owner.isActive ? "text-rose-600" : "text-emerald-600"}
-                          >
-                            {owner.isActive ? "Nonaktifkan" : "Aktifkan"}
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          </TableToolbar>
+        </CardHeader>
+        <CardContent>
+          <DataTable
+            data={paginatedOwners.data}
+            columns={ownerColumns}
+            rowKey={(o) => o.id}
+            loading={loading}
+            error={loadError}
+            onRetry={load}
+            emptyIcon={UserRound}
+            emptyTitle="Belum ada akun owner"
+            emptyDescription='Belum ada akun owner. Klik "Tambah Owner" untuk onboarding tenant baru.'
+            emptyActionLabel="Tambah Owner"
+            onEmptyAction={openAdd}
+            isFiltered={isFiltered}
+            onResetFilters={resetFilters}
+            minWidthClassName="min-w-[720px]"
+            pagination={{
+              page: paginatedOwners.pagination.page,
+              pageSize: paginatedOwners.pagination.limit,
+              totalItems: paginatedOwners.pagination.total,
+              totalPages: paginatedOwners.pagination.totalPages,
+              itemLabel: "owner",
+              onPageChange: setPage,
+              onPageSizeChange: (nextSize) => {
+                setPageSize(nextSize);
+                setPage(1);
+              },
+            }}
+          />
         </CardContent>
       </Card>
 

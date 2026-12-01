@@ -11,12 +11,16 @@ import {
   Trash2,
   Copy,
 } from "lucide-react";
+import { PageHeader } from "@/components/shared/page-header";
+import { EmptyState } from "@/components/shared/empty-state";
+import { ErrorState } from "@/components/shared/error-state";
 import { Button } from "@/components/ui/button";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -26,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { SearchableSelect } from "@/components/shared/searchable-select";
 import { toast } from "sonner";
+import { apiFetch, ApiError } from "@/lib/api";
 
 interface TableItem {
   id: string;
@@ -47,6 +52,7 @@ export default function TablesPage() {
   const confirmAction = useConfirm();
   const [tables, setTables] = useState<TableItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isAddOpen, setIsAddOpen] = useState(false);
   const [selectedQR, setSelectedQR] = useState<TableItem | null>(null);
 
@@ -63,9 +69,8 @@ export default function TablesPage() {
   useEffect(() => {
     (async () => {
       try {
-        const res = await fetch("/api/outlets");
-        const data = await res.json();
-        const list = (data.data || []) as { id: string; code: string; name: string; isMain?: boolean }[];
+        const data = await apiFetch<{ data: any[] }>("/api/outlets");
+        const list = data.data || [];
         setOutlets(list);
         const preferred = list.find((o) => o.isMain) ?? list[0];
         if (preferred) setOutletId((current) => current || preferred.id);
@@ -78,13 +83,13 @@ export default function TablesPage() {
   const fetchTables = async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/tables");
-      const data = await res.json();
-      if (res.ok) {
-        setTables(data.data || []);
-      }
-    } catch {
-      toast.error("Gagal memuat data meja");
+      setLoadError(null);
+      const data = await apiFetch<{ data: any[] }>("/api/tables");
+      setTables(data.data || []);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Gagal memuat data meja";
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -103,29 +108,22 @@ export default function TablesPage() {
 
     try {
       setSubmitting(true);
-      const res = await fetch("/api/tables", {
+      await apiFetch("/api/tables", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: {
           tableNo,
           section,
           capacity: Number(capacity) || 4,
           ...(outletId ? { outletId } : {}),
-        }),
+        },
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Gagal membuat meja");
-        return;
-      }
 
       toast.success(`Meja ${tableNo} berhasil ditambahkan`);
       setIsAddOpen(false);
       setTableNo("");
       fetchTables();
-    } catch {
-      toast.error("Terjadi kesalahan sistem");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Terjadi kesalahan sistem");
     } finally {
       setSubmitting(false);
     }
@@ -141,15 +139,11 @@ export default function TablesPage() {
     )
       return;
     try {
-      const res = await fetch(`/api/tables?id=${id}`, { method: "DELETE" });
-      if (res.ok) {
-        toast.success(`${name} berhasil dihapus`);
-        fetchTables();
-      } else {
-        toast.error("Gagal menghapus meja");
-      }
-    } catch {
-      toast.error("Terjadi kesalahan sistem");
+      await apiFetch(`/api/tables?id=${id}`, { method: "DELETE" });
+      toast.success(`${name} berhasil dihapus`);
+      fetchTables();
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Terjadi kesalahan sistem");
     }
   };
 
@@ -160,23 +154,21 @@ export default function TablesPage() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight">Meja & QR Code Order</h1>
-          <p className="text-sm text-muted-foreground">
-            Kelola denah meja kafe/restoran dan sediakan pemesanan mandiri via scan QR code.
-          </p>
-        </div>
+    <div className="space-y-6 animate-slide-up">
+      <PageHeader
+        eyebrow="Operasional & Transaksi"
+        title="Meja & QR Code Order"
+        description="Kelola denah meja kafe/restoran dan sediakan pemesanan mandiri via scan QR code."
+        icon={QrCode}
+      >
         <Button
           onClick={() => setIsAddOpen(true)}
           className="font-bold shadow-sm"
         >
-          <Plus className="size-4 mr-2" />
+          <Plus className="size-4" />
           Tambah Meja Baru
         </Button>
-      </div>
+      </PageHeader>
 
       {/* Grid of Tables */}
       {loading ? (
@@ -185,16 +177,17 @@ export default function TablesPage() {
             <div key={i} className="h-44 rounded-xl border border-border bg-card animate-pulse" />
           ))}
         </div>
+      ) : loadError ? (
+        <ErrorState message={loadError} onRetry={fetchTables} />
       ) : tables.length === 0 ? (
-        <Card className="border border-border p-12 text-center bg-card shadow-sm">
-          <Utensils className="size-12 mx-auto text-muted-foreground mb-4" />
-          <h3 className="text-lg font-bold">Belum Ada Meja Terdaftar</h3>
-          <p className="text-sm text-muted-foreground mt-1 mb-6">
-            Tambahkan nomor meja pertama untuk mulai menggunakan fitur Dining dan Self-Order QR.
-          </p>
-          <Button onClick={() => setIsAddOpen(true)} className="font-bold shadow-sm">
-            <Plus className="size-4 mr-2" /> Tambah Meja Pertama
-          </Button>
+        <Card className="border border-border bg-card">
+          <EmptyState
+            icon={Utensils}
+            title="Belum Ada Meja Terdaftar"
+            description="Tambahkan nomor meja pertama untuk mulai menggunakan fitur Dining dan Self-Order QR."
+            actionLabel="Tambah Meja Pertama"
+            onAction={() => setIsAddOpen(true)}
+          />
         </Card>
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
@@ -260,11 +253,13 @@ export default function TablesPage() {
                       Buka Menu Mandiri <ExternalLink className="size-3" />
                     </a>
                     <button
+                      type="button"
                       onClick={() => handleDelete(t.id, t.tableNo)}
-                      className="text-muted-foreground hover:text-destructive p-1 transition-colors"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:text-destructive hover:bg-rose-50 dark:hover:bg-rose-950/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+                      aria-label={`Hapus ${t.tableNo}`}
                       title="Hapus Meja"
                     >
-                      <Trash2 className="size-3.5" />
+                      <Trash2 className="size-4" />
                     </button>
                   </div>
                 </CardContent>
@@ -275,72 +270,69 @@ export default function TablesPage() {
 
       {/* Add Table Dialog */}
       <Dialog open={isAddOpen} onOpenChange={setIsAddOpen}>
-        <DialogContent className="sm:max-w-md neo-border neo-shadow">
+        <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-xl font-black">Tambah Meja Baru</DialogTitle>
+            <DialogTitle>Tambah Meja Baru</DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleCreateTable} className="space-y-4 pt-2">
-            <div className="space-y-2">
-              <Label className="font-bold">Cabang *</Label>
-              <SearchableSelect
-                options={outlets.map((o) => ({
-                  value: o.id,
-                  label: `${o.code} - ${o.name}`,
-                }))}
-                value={outletId}
-                onValueChange={setOutletId}
-                placeholder="Pilih cabang meja ini"
-              />
-              <p className="text-xs text-text-muted">
-                QR meja menampilkan menu, harga, dan stok dari cabang ini.
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="tableNo" className="font-bold">Nomor / Nama Meja</Label>
-              <Input
-                id="tableNo"
-                placeholder="Contoh: Meja 05, VIP-1, Bar-2"
-                value={tableNo}
-                onChange={(e) => setTableNo(e.target.value)}
-                required
-                className="neo-border font-medium"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="section" className="font-bold">Area / Lantai</Label>
-              <Input
-                id="section"
-                placeholder="Contoh: Lantai 1, Outdoor, Rooftop"
-                value={section}
-                onChange={(e) => setSection(e.target.value)}
-                className="neo-border font-medium"
-              />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="capacity" className="font-bold">Kapasitas Tamu (Kursi)</Label>
-              <Input
-                id="capacity"
-                type="number"
-                min="1"
-                max="50"
-                value={capacity}
-                onChange={(e) => setCapacity(e.target.value)}
-                className="neo-border font-medium"
-              />
-            </div>
-            <DialogFooter className="pt-4">
+          <form onSubmit={handleCreateTable} className="flex flex-col overflow-hidden">
+            <DialogBody className="space-y-4">
+              <div className="space-y-2">
+                <Label className="font-bold">Cabang *</Label>
+                <SearchableSelect
+                  options={outlets.map((o) => ({
+                    value: o.id,
+                    label: `${o.code} - ${o.name}`,
+                  }))}
+                  value={outletId}
+                  onValueChange={setOutletId}
+                  placeholder="Pilih cabang meja ini"
+                />
+                <p className="text-xs text-text-muted">
+                  QR meja menampilkan menu, harga, dan stok dari cabang ini.
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="tableNo" className="font-bold">Nomor / Nama Meja</Label>
+                <Input
+                  id="tableNo"
+                  placeholder="Contoh: Meja 05, VIP-1, Bar-2"
+                  value={tableNo}
+                  onChange={(e) => setTableNo(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="section" className="font-bold">Area / Lantai</Label>
+                <Input
+                  id="section"
+                  placeholder="Contoh: Lantai 1, Outdoor, Rooftop"
+                  value={section}
+                  onChange={(e) => setSection(e.target.value)}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="capacity" className="font-bold">Kapasitas Tamu (Kursi)</Label>
+                <Input
+                  id="capacity"
+                  type="number"
+                  min="1"
+                  max="50"
+                  value={capacity}
+                  onChange={(e) => setCapacity(e.target.value)}
+                />
+              </div>
+            </DialogBody>
+            <DialogFooter>
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setIsAddOpen(false)}
-                className="neo-border font-bold"
               >
                 Batal
               </Button>
               <Button
                 type="submit"
                 disabled={submitting}
-                className="neo-border neo-shadow font-bold bg-primary text-primary-foreground"
               >
                 {submitting ? "Menyimpan..." : "Simpan Meja"}
               </Button>
@@ -352,14 +344,14 @@ export default function TablesPage() {
       {/* QR Code Preview Modal */}
       {selectedQR && (
         <Dialog open={!!selectedQR} onOpenChange={() => setSelectedQR(null)}>
-          <DialogContent className="sm:max-w-md neo-border neo-shadow text-center">
+          <DialogContent className="sm:max-w-md text-center">
             <DialogHeader>
-              <DialogTitle className="text-xl font-black">
+              <DialogTitle>
                 QR Code Self-Order: {selectedQR.tableNo}
               </DialogTitle>
             </DialogHeader>
-            <div className="py-6 flex flex-col items-center justify-center space-y-4">
-              <div className="p-4 bg-white rounded-2xl neo-border neo-shadow">
+            <DialogBody className="flex flex-col items-center justify-center space-y-4">
+              <div className="p-4 bg-white rounded-2xl border border-border shadow-sm">
                 <Image
                   src={`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(
                     typeof window !== "undefined"
@@ -374,24 +366,24 @@ export default function TablesPage() {
                 />
               </div>
               <div className="text-center">
-                <p className="font-black text-lg">{selectedQR.tableNo}</p>
+                <p className="font-bold text-lg text-foreground">{selectedQR.tableNo}</p>
                 <p className="text-xs text-muted-foreground">{selectedQR.section} • Kapasitas {selectedQR.capacity} Tamu</p>
-                <p className="text-xs font-mono text-muted-foreground mt-2 bg-muted p-2 rounded neo-border break-all">
+                <p className="text-xs font-mono text-muted-foreground mt-2 bg-muted p-2 rounded-lg border border-border break-all">
                   {typeof window !== "undefined" ? `${window.location.origin}/order/${selectedQR.qrToken}` : ""}
                 </p>
               </div>
-            </div>
+            </DialogBody>
             <DialogFooter className="flex flex-col sm:flex-row gap-2">
               <Button
                 onClick={() => copyOrderLink(selectedQR.qrToken)}
-                className="w-full neo-border font-bold"
+                className="w-full"
               >
                 <Copy className="size-4 mr-2" /> Salin Link
               </Button>
               <Button
                 onClick={() => window.print()}
                 variant="outline"
-                className="w-full neo-border font-bold"
+                className="w-full"
               >
                 Cetak Lembar Meja
               </Button>

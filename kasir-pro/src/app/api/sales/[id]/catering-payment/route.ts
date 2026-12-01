@@ -7,6 +7,10 @@ import { cateringPaymentSchema } from "@/lib/validators/sale";
 import { cateringRemaining } from "@/lib/catering";
 import { ApiBusinessError } from "@/lib/api-response";
 import { logActivity } from "@/lib/activity-logger";
+import {
+  FINANCE_SYSTEM_CATEGORY_KEYS,
+  getSystemFinanceCategoryId,
+} from "@/lib/finance";
 import { Decimal } from "@prisma/client/runtime/library";
 import { ZodError } from "zod";
 
@@ -117,7 +121,7 @@ export async function POST(
           "CATERING_PAYMENT_CONFLICT"
         );
       }
-      return tx.cateringPayment.create({
+      const created = await tx.cateringPayment.create({
         data: {
           saleId: sale.id,
           amount,
@@ -127,6 +131,30 @@ export async function POST(
           createdById: sessionUser.id,
         },
       });
+
+      // Catat uang masuk ke Buku Kas berbasis kas riil (cash-basis, FND-04):
+      // saat booking hanya DP yang masuk buku kas, sehingga setiap cicilan/pelunasan
+      // di sini dicatat sekali tepat ketika uang benar-benar diterima.
+      const saleCategoryId = await getSystemFinanceCategoryId(
+        tx,
+        FINANCE_SYSTEM_CATEGORY_KEYS.SALE_INCOME
+      );
+      await tx.financeEntry.create({
+        data: {
+          amount,
+          direction: "IN",
+          source: "SALE",
+          title: `Cicilan Katering ${sale.invoiceNumber}`,
+          notes: `${data.method}${data.note?.trim() ? ` — ${data.note.trim()}` : ""}`,
+          entryDate: created.paidAt,
+          categoryId: saleCategoryId,
+          createdByUserId: sessionUser.id,
+          saleId: sale.id,
+          storeId: scope.storeId,
+        },
+      });
+
+      return created;
     });
 
     await logActivity({

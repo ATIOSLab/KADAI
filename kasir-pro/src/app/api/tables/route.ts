@@ -5,6 +5,7 @@ import { POS_ROLES, ADMIN_MANAGER_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { createTableSchema, updateTableSchema } from "@/lib/validators/table";
 import { jsonOk, jsonError, handleApiError } from "@/lib/api-response";
 import { resolveTenantScope } from "@/lib/tenant-scope";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
 import crypto from "crypto";
 
 // GET /api/tables
@@ -21,6 +22,11 @@ export async function GET(req: NextRequest) {
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return jsonError(scope.message, scope.status);
+    }
+
+    const capCheck = await requireTenantCapability(scope.storeId, "tableManagement");
+    if (!capCheck.allowed) {
+      return jsonError(capCheck.message, 403, undefined, capCheck.code);
     }
 
     const { searchParams } = new URL(req.url);
@@ -71,6 +77,11 @@ export async function POST(req: NextRequest) {
       return jsonError(scope.message, scope.status);
     }
 
+    const capCheck = await requireTenantCapability(scope.storeId, "tableManagement");
+    if (!capCheck.allowed) {
+      return jsonError(capCheck.message, 403, undefined, capCheck.code);
+    }
+
     const body = await req.json();
     const validated = createTableSchema.parse(body);
 
@@ -79,7 +90,7 @@ export async function POST(req: NextRequest) {
       const defaultOutlet = await prisma.outlet.findFirst({
         where: { isMain: true, storeId: scope.storeId },
       });
-      effectiveOutletId = defaultOutlet?.id || null;
+      effectiveOutletId = defaultOutlet?.isActive ? defaultOutlet.id : null;
     } else {
       const ownedOutlet = await prisma.outlet.findFirst({
         where: { id: effectiveOutletId, storeId: scope.storeId },
@@ -88,6 +99,15 @@ export async function POST(req: NextRequest) {
       if (!ownedOutlet) {
         return jsonError("Cabang tidak ditemukan pada tenant Anda", 404);
       }
+    }
+
+    if (!effectiveOutletId) {
+      return jsonError(
+        "Cabang aktif wajib tersedia sebelum menambahkan meja",
+        400,
+        undefined,
+        "OUTLET_REQUIRED"
+      );
     }
 
     const existing = await prisma.restaurantTable.findFirst({
@@ -142,6 +162,11 @@ export async function PUT(req: NextRequest) {
       return jsonError(scope.message, scope.status);
     }
 
+    const capCheck = await requireTenantCapability(scope.storeId, "tableManagement");
+    if (!capCheck.allowed) {
+      return jsonError(capCheck.message, 403, undefined, capCheck.code);
+    }
+
     const body = await req.json();
     const validated = updateTableSchema.parse(body);
 
@@ -151,6 +176,23 @@ export async function PUT(req: NextRequest) {
     });
     if (!owned) {
       return jsonError("Meja tidak ditemukan pada tenant Anda", 404);
+    }
+
+    const isManager = hasRequiredRole(sessionUser.role, ADMIN_MANAGER_ROLES);
+    const touchesMasterFields =
+      validated.tableNo !== undefined ||
+      validated.section !== undefined ||
+      validated.capacity !== undefined ||
+      validated.outletId !== undefined;
+    if (!isManager && touchesMasterFields) {
+      return jsonError(
+        "Kasir hanya dapat mengubah status terisi/kosong meja; perubahan master meja memerlukan Admin/Manager",
+        403
+      );
+    }
+
+    if (validated.outletId === null || validated.outletId === "") {
+      return jsonError("Meja wajib terikat pada cabang yang valid", 400);
     }
 
     if (validated.outletId) {
@@ -166,11 +208,11 @@ export async function PUT(req: NextRequest) {
     const updated = await prisma.restaurantTable.update({
       where: { id: validated.id },
       data: {
-        ...(validated.tableNo && { tableNo: validated.tableNo }),
-        ...(validated.section && { section: validated.section }),
-        ...(validated.capacity !== undefined && { capacity: validated.capacity }),
+        ...(isManager && validated.tableNo && { tableNo: validated.tableNo }),
+        ...(isManager && validated.section && { section: validated.section }),
+        ...(isManager && validated.capacity !== undefined && { capacity: validated.capacity }),
         ...(validated.isOccupied !== undefined && { isOccupied: validated.isOccupied }),
-        ...(validated.outletId !== undefined && { outletId: validated.outletId }),
+        ...(isManager && validated.outletId && { outletId: validated.outletId }),
       },
     });
 
@@ -194,6 +236,11 @@ export async function DELETE(req: NextRequest) {
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return jsonError(scope.message, scope.status);
+    }
+
+    const capCheck = await requireTenantCapability(scope.storeId, "tableManagement");
+    if (!capCheck.allowed) {
+      return jsonError(capCheck.message, 403, undefined, capCheck.code);
     }
 
     const { searchParams } = new URL(req.url);

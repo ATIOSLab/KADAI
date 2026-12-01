@@ -34,11 +34,11 @@ export function PaymentChart({
       description={description}
       filter={filter}
     >
-      <div className="flex-1 min-h-[300px] w-full">
+      <div className="h-[300px] w-full min-w-0">
           {loading ? (
             <Skeleton className="h-full w-full" />
           ) : (
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height={300} minWidth={0}>
               <PieChart>
                 <Pie
                   data={data}
@@ -48,11 +48,18 @@ export function PaymentChart({
                   outerRadius={90}
                   paddingAngle={3}
                   dataKey="value"
-                  stroke="#FFFFFF"
+                  stroke="var(--card, #FFFFFF)"
                   strokeWidth={2}
                 >
                   {data.map((entry, index) => (
-                    <Cell key={`cell-${index}`} fill={entry.color} />
+                    <Cell
+                      key={`cell-${index}`}
+                      fill={
+                        entry.color === "#020617" || entry.color === "#0F172A"
+                          ? "#475569"
+                          : entry.color
+                      }
+                    />
                   ))}
                 </Pie>
                 <Tooltip
@@ -65,6 +72,9 @@ export function PaymentChart({
                 <Legend
                   wrapperStyle={{ fontSize: 12, fontWeight: 600 }}
                   iconType="circle"
+                  formatter={(value) => (
+                    <span className="text-foreground">{value}</span>
+                  )}
                 />
               </PieChart>
             </ResponsiveContainer>

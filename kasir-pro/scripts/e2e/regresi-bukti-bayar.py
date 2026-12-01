@@ -164,3 +164,6 @@ print(f"\nRINGKASAN v3: {lulus}/{len(hasil)} lulus")
 for nama, l, info in hasil:
     if not l:
         print(f"  gagal: {nama} — {info}")
+if lulus != len(hasil):
+    import sys
+    sys.exit(1)

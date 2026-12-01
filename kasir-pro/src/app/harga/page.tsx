@@ -6,6 +6,7 @@ import { Check } from "lucide-react";
 import { LandingPageShell } from "@/components/landing/landing-page-shell";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { Button } from "@/components/ui/button";
 import { getPlans, pricesByCycle, type PlanWithPrices } from "@/lib/plan-catalog";
 import { TIER_PRICES } from "@/lib/pricing";
@@ -212,7 +213,7 @@ export default async function HargaPage() {
 
             <CardHeader className="pb-4 pt-6 space-y-2">
               {!plan.popular && (
-                <Badge variant="secondary" className="w-fit text-[10px] font-semibold bg-slate-100 text-slate-600">
+                <Badge variant="secondary" className={`w-fit text-[10px] font-semibold ${statusColorClasses("slate")}`}>
                   {plan.badge}
                 </Badge>
               )}

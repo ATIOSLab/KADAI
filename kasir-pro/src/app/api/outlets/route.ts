@@ -1,7 +1,7 @@
 import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getServerSessionUser } from "@/lib/session";
-import { ADMIN_MANAGER_ROLES, hasRequiredRole } from "@/lib/rbac";
+import { ADMIN_MANAGER_ROLES, TENANT_READ_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { createOutletSchema, updateOutletSchema } from "@/lib/validators/outlet";
 import { jsonOk, jsonError, handleApiError } from "@/lib/api-response";
 import { resolveTenantScope } from "@/lib/tenant-scope";
@@ -9,14 +9,19 @@ import { logActivity } from "@/lib/activity-logger";
 import { outletDeactivationBlocker } from "@/lib/outlet-lifecycle";
 import { checkFeature, checkOutletLimit } from "@/lib/plan-limits";
 
-// GET /api/outlets — daftar cabang milik tenant pemanggil
+// GET /api/outlets — daftar cabang milik tenant pemanggil.
+// Baca (read-only) terbuka untuk SEMUA peran tenant terautentikasi (KD-P4 /
+// R-002): KDS, laporan, dan keuangan memakai daftar cabang sebagai filter.
+// Hasil tetap di-scope storeId tenant lewat resolveTenantScope di bawah, dan
+// SUPER_ADMIN tetap ditolak 403 karena bukan peran tenant. Menulis
+// (POST/PUT/DELETE) tetap hanya ADMIN/MANAGER.
 export async function GET() {
   try {
     const sessionUser = await getServerSessionUser();
     if (!sessionUser) {
       return jsonError("Unauthorized", 401);
     }
-    if (!hasRequiredRole(sessionUser.role, ADMIN_MANAGER_ROLES)) {
+    if (!hasRequiredRole(sessionUser.role, TENANT_READ_ROLES)) {
       return jsonError("Forbidden", 403);
     }
 
@@ -78,28 +83,30 @@ export async function POST(req: NextRequest) {
       return jsonError(`Kode cabang '${validated.code}' sudah digunakan`, 409);
     }
 
-    if (validated.isMain) {
-      await prisma.outlet.updateMany({
-        where: { isMain: true, storeId: scope.storeId },
-        data: { isMain: false },
-      });
-    }
+    const outlet = await prisma.$transaction(async (tx) => {
+      if (validated.isMain) {
+        await tx.outlet.updateMany({
+          where: { isMain: true, storeId: scope.storeId },
+          data: { isMain: false },
+        });
+      }
 
-    const outlet = await prisma.outlet.create({
-      data: {
-        name: validated.name,
-        code: validated.code,
-        address: validated.address || null,
-        phone: validated.phone || null,
-        isMain: validated.isMain,
-        taxType: validated.taxType,
-        taxRate: validated.taxRate,
-        serviceChargeRate: validated.serviceChargeRate,
-        outletType: validated.outletType,
-        kitchenWorkflow: validated.kitchenWorkflow,
-        costingMethod: validated.costingMethod,
-        storeId: scope.storeId,
-      },
+      return tx.outlet.create({
+        data: {
+          name: validated.name,
+          code: validated.code,
+          address: validated.address || null,
+          phone: validated.phone || null,
+          isMain: validated.isMain,
+          taxType: validated.taxType,
+          taxRate: validated.taxRate,
+          serviceChargeRate: validated.serviceChargeRate,
+          outletType: validated.outletType,
+          kitchenWorkflow: validated.kitchenWorkflow,
+          costingMethod: validated.costingMethod,
+          storeId: scope.storeId,
+        },
+      });
     });
 
     return jsonOk(outlet, "Cabang berhasil ditambahkan", 201);
@@ -135,6 +142,25 @@ export async function PUT(req: NextRequest) {
       return jsonError("Cabang tidak ditemukan pada tenant Anda", 404);
     }
 
+    // Fitur paket: mencegah bypass gerbang centralKitchen lewat PUT outletType
+    if (validated.outletType === "CENTRAL_KITCHEN") {
+      const featureCheck = await checkFeature(scope.storeId, "centralKitchen");
+      if (!featureCheck.allowed) {
+        return jsonError(featureCheck.message, 403);
+      }
+    }
+
+    // Cabang nonaktif tidak boleh dipromosikan menjadi cabang utama
+    const nextIsActive = validated.isActive ?? owned.isActive;
+    if (validated.isMain === true && !nextIsActive) {
+      return jsonError(
+        "Cabang nonaktif tidak dapat dijadikan cabang utama. Aktifkan cabang lebih dahulu.",
+        409,
+        undefined,
+        "INACTIVE_OUTLET_CANNOT_BE_MAIN"
+      );
+    }
+
     // Toko wajib punya tepat satu cabang utama: melepas statusnya tanpa
     // mempromosikan cabang lain membuat laci & laporan kehilangan acuan.
     if (validated.isMain === false && owned.isMain) {
@@ -155,29 +181,31 @@ export async function PUT(req: NextRequest) {
       }
     }
 
-    if (validated.isMain) {
-      await prisma.outlet.updateMany({
-        where: { isMain: true, storeId: scope.storeId, NOT: { id: validated.id } },
-        data: { isMain: false },
-      });
-    }
+    const updated = await prisma.$transaction(async (tx) => {
+      if (validated.isMain) {
+        await tx.outlet.updateMany({
+          where: { isMain: true, storeId: scope.storeId, NOT: { id: validated.id } },
+          data: { isMain: false },
+        });
+      }
 
-    const updated = await prisma.outlet.update({
-      where: { id: validated.id },
-      data: {
-        ...(validated.name && { name: validated.name }),
-        ...(validated.code && { code: validated.code }),
-        ...(validated.address !== undefined && { address: validated.address }),
-        ...(validated.phone !== undefined && { phone: validated.phone }),
-        ...(validated.isMain !== undefined && { isMain: validated.isMain }),
-        ...(validated.taxType && { taxType: validated.taxType }),
-        ...(validated.taxRate !== undefined && { taxRate: validated.taxRate }),
-        ...(validated.serviceChargeRate !== undefined && { serviceChargeRate: validated.serviceChargeRate }),
-        ...(validated.outletType && { outletType: validated.outletType }),
-        ...(validated.kitchenWorkflow && { kitchenWorkflow: validated.kitchenWorkflow }),
-        ...(validated.costingMethod && { costingMethod: validated.costingMethod }),
-        ...(validated.isActive !== undefined && { isActive: validated.isActive }),
-      },
+      return tx.outlet.update({
+        where: { id: validated.id },
+        data: {
+          ...(validated.name && { name: validated.name }),
+          ...(validated.code && { code: validated.code }),
+          ...(validated.address !== undefined && { address: validated.address }),
+          ...(validated.phone !== undefined && { phone: validated.phone }),
+          ...(validated.isMain !== undefined && { isMain: validated.isMain }),
+          ...(validated.taxType && { taxType: validated.taxType }),
+          ...(validated.taxRate !== undefined && { taxRate: validated.taxRate }),
+          ...(validated.serviceChargeRate !== undefined && { serviceChargeRate: validated.serviceChargeRate }),
+          ...(validated.outletType && { outletType: validated.outletType }),
+          ...(validated.kitchenWorkflow && { kitchenWorkflow: validated.kitchenWorkflow }),
+          ...(validated.costingMethod && { costingMethod: validated.costingMethod }),
+          ...(validated.isActive !== undefined && { isActive: validated.isActive }),
+        },
+      });
     });
 
     if (validated.isActive !== undefined && validated.isActive !== owned.isActive) {

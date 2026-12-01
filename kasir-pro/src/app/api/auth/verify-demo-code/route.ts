@@ -49,10 +49,11 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 2. Cek database demo_requests
+    // 2. Cek database demo_requests (kode yang ditolak Super Admin tidak pernah valid)
     const requestRecord = await prisma.demoRequest.findFirst({
       where: {
         accessCode: { equals: cleanCode, mode: "insensitive" },
+        status: { not: "REJECTED" },
       },
     });
 

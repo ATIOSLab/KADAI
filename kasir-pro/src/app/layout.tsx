@@ -1,8 +1,10 @@
 import type { Metadata, Viewport } from "next";
+import { headers } from "next/headers";
 import { connection } from "next/server";
 import { Plus_Jakarta_Sans, Geist_Mono, Saira } from "next/font/google";
 import { Toaster } from "sonner";
 import { ConfirmProvider } from "@/components/shared/confirm-dialog";
+import { ThemeProvider } from "@/components/shared/theme-provider";
 import { cn } from "@/lib/utils";
 import { PwaRegister } from "@/components/shared/pwa-register";
 
@@ -231,9 +233,11 @@ export default async function RootLayout({
   // dibangun saat build tanpa nonce → diblokir CSP `'strict-dynamic'` → hydration
   // mati dan halaman berhenti di fallback "Memuat...".
   await connection();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
   return (
     <html
       lang="id"
+      suppressHydrationWarning
       className={cn(
         "font-sans antialiased",
         plusJakartaSans.variable,
@@ -248,18 +252,19 @@ export default async function RootLayout({
           {JSON.stringify(schemaGraph)}
         </script>
       </head>
-      <body className="min-h-screen antialiased bg-slate-50 text-slate-900 selection:bg-primary/20">
-        <PwaRegister />
-        <ReferralTracker />
-        <ConfirmProvider>{children}</ConfirmProvider>
-        <Toaster
-          position="top-right"
-          richColors
-          toastOptions={{
-            className: "font-sans text-xs border border-slate-200/90 shadow-md rounded-xl bg-white text-slate-900",
-          }}
-        />
-
+      <body className="min-h-screen antialiased bg-background text-foreground selection:bg-primary/20">
+        <ThemeProvider nonce={nonce}>
+          <PwaRegister />
+          <ReferralTracker />
+          <ConfirmProvider>{children}</ConfirmProvider>
+          <Toaster
+            position="top-right"
+            richColors
+            toastOptions={{
+              className: "font-sans text-xs border border-border shadow-md rounded-xl bg-card text-foreground",
+            }}
+          />
+        </ThemeProvider>
       </body>
     </html>
   );

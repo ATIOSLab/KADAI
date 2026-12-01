@@ -45,12 +45,13 @@ import type { ProductWithStock, PaginatedResponse } from "@/types";
 export default function ProductsPage() {
   const router = useRouter();
   const { user } = useSessionUser();
+  const recipeBomEnabled = user?.capabilities?.recipeBom !== false;
   const [products, setProducts] = useState<ProductWithStock[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [importOpen, setImportOpen] = useState(false);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -149,7 +150,7 @@ export default function ProductsPage() {
     }
   };
 
-  const canDeleteProduct = user?.role === "ADMIN";
+  const canDeleteProduct = user?.role === "ADMIN" || user?.role === "MANAGER";
 
   return (
     <div className="space-y-6 animate-slide-up">
@@ -159,13 +160,13 @@ export default function ProductsPage() {
         description="Kelola katalog produk, varian, dan resep Bill of Materials (BOM)"
         icon={Package}
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             onClick={() => setImportOpen(true)}
             className="border-slate-300 text-slate-700 hover:bg-slate-50"
           >
-            <UploadCloud className="w-4 h-4 mr-1.5 text-primary" /> Migrasi / Impor Excel
+            <UploadCloud className="w-4 h-4 mr-1.5 text-primary" /> Migrasi / Impor CSV
           </Button>
           <Button asChild>
             <Link href="/products/new">
@@ -176,14 +177,31 @@ export default function ProductsPage() {
       </PageHeader>
 
       {/* Search */}
-      <div className="relative max-w-md">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
-        <Input
-          placeholder="Cari produk (nama, SKU, barcode)..."
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="pl-10"
-        />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px] max-w-md">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-text-muted" />
+          <Input
+            placeholder="Cari produk (nama, SKU, barcode)..."
+            aria-label="Cari produk berdasarkan nama, SKU, atau barcode"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-10"
+          />
+        </div>
+        {search && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="min-h-10 text-xs text-muted-foreground"
+            onClick={() => {
+              setSearch("");
+              setPage(1);
+            }}
+          >
+            Reset Pencarian
+          </Button>
+        )}
       </div>
 
       {/* Product Table */}
@@ -264,12 +282,12 @@ export default function ProductsPage() {
                 </div>
                 
                 <div className="flex items-center justify-end gap-2 pt-2 border-t border-border-default/10">
-                  <Button variant="outline" size="sm" className="flex-1" asChild>
+                  <Button variant="outline" size="sm" className="flex-1 min-h-9" asChild>
                     <Link href={`/products/${product.id}`}>
                       <Eye className="w-4 h-4 mr-1.5" /> Detail
                     </Link>
                   </Button>
-                  <Button variant="outline" size="sm" className="flex-1" asChild>
+                  <Button variant="outline" size="sm" className="flex-1 min-h-9" asChild>
                     <Link href={`/products/${product.id}`}>
                       <Edit className="w-4 h-4 mr-1.5" /> Ubah
                     </Link>
@@ -278,7 +296,9 @@ export default function ProductsPage() {
                     <Button
                       variant="outline"
                       size="icon"
-                      className="text-accent-danger hover:text-accent-danger shrink-0 h-8 w-8"
+                      aria-label={`Hapus produk ${product.name}`}
+                      title={`Hapus ${product.name}`}
+                      className="text-accent-danger hover:text-accent-danger shrink-0 h-9 w-9"
                       onClick={() =>
                         setDeleteTarget({
                           id: product.id,
@@ -389,27 +409,36 @@ export default function ProductsPage() {
                           : "-"}
                       </td>
                       <td className="p-3 text-right">
-                        <Badge variant={isLowStock ? "danger" : "success"}>
-                          {product.totalStock} {product.unit}
-                        </Badge>
+                        {product.productType === "SERVICE" ? (
+                          <Badge variant="muted">Layanan (Non-Stok)</Badge>
+                        ) : (
+                          <Badge variant={isLowStock ? "danger" : "success"}>
+                            {product.totalStock} {product.unit}
+                          </Badge>
+                        )}
                       </td>
                       <td className="p-3">
                         <div className="flex items-center justify-center gap-1">
-                          <Button
-                            variant="ghost"
-                            size="icon-sm"
-                            title="Resep Bahan Baku (BOM)"
-                            className="text-primary hover:text-primary hover:bg-primary/10"
-                            onClick={() => setSelectedRecipeProduct(product)}
-                          >
-                            <UtensilsCrossed className="w-4 h-4" />
-                          </Button>
+                          {(recipeBomEnabled || product.productType === "MANUFACTURED") &&
+                            product.productType !== "SERVICE" && (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Resep bahan baku ${product.name}`}
+                                title="Resep Bahan Baku (BOM)"
+                                className="h-9 w-9 text-primary hover:text-primary hover:bg-primary/10"
+                                onClick={() => setSelectedRecipeProduct(product)}
+                              >
+                                <UtensilsCrossed className="w-4 h-4" />
+                              </Button>
+                            )}
                           {product.productType === "MANUFACTURED" && (
                             <Button
                               variant="ghost"
-                              size="icon-sm"
+                              size="icon"
+                              aria-label={`Eksekusi produksi batch ${product.name}`}
                               title="Eksekusi Produksi Batch"
-                              className="text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
+                              className="h-9 w-9 text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50"
                               onClick={() => setProducingProduct(product)}
                             >
                               <PackageCheck className="w-4 h-4" />
@@ -417,27 +446,39 @@ export default function ProductsPage() {
                           )}
                           <Button
                             variant="ghost"
-                            size="icon-sm"
+                            size="icon"
+                            className="h-9 w-9"
                             asChild
                           >
-                            <Link href={`/products/${product.id}`}>
+                            <Link
+                              href={`/products/${product.id}`}
+                              aria-label={`Lihat detail produk ${product.name}`}
+                              title="Lihat detail"
+                            >
                               <Eye className="w-4 h-4" />
                             </Link>
                           </Button>
                           <Button
                             variant="ghost"
-                            size="icon-sm"
+                            size="icon"
+                            className="h-9 w-9"
                             asChild
                           >
-                            <Link href={`/products/${product.id}`}>
+                            <Link
+                              href={`/products/${product.id}`}
+                              aria-label={`Ubah produk ${product.name}`}
+                              title="Ubah produk"
+                            >
                               <Edit className="w-4 h-4" />
                             </Link>
                           </Button>
                           {canDeleteProduct && (
                             <Button
                               variant="ghost"
-                              size="icon-sm"
-                              className="text-accent-danger hover:text-accent-danger"
+                              size="icon"
+                              aria-label={`Hapus produk ${product.name}`}
+                              title={`Hapus ${product.name}`}
+                              className="h-9 w-9 text-accent-danger hover:text-accent-danger"
                               onClick={() =>
                                 setDeleteTarget({
                                   id: product.id,

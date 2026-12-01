@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/activity-logger";
 import { prisma } from "@/lib/prisma";
 import { ALL_AUTHENTICATED_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { getSessionUserFromRequest } from "@/lib/session";
+import { signSession, SESSION_TTL_SECONDS } from "@/lib/security";
 import { changePasswordSchema } from "@/lib/validators/user";
 
 export async function PUT(request: NextRequest) {
@@ -56,9 +57,10 @@ export async function PUT(request: NextRequest) {
 
     const passwordHash = await bcrypt.hash(data.newPassword, 12);
 
-    await prisma.user.update({
+    const updatedUser = await prisma.user.update({
       where: { id: user.id },
       data: { passwordHash },
+      select: { updatedAt: true },
     });
 
     await logActivity({
@@ -72,10 +74,31 @@ export async function PUT(request: NextRequest) {
       },
     });
 
-    return NextResponse.json({
+    // Terbitkan ulang cookie sesi dengan versi updatedAt terbaru untuk perangkat
+    // ini agar pengguna tidak langsung terlempar 401, sementara sesi di perangkat
+    // lain otomatis tidak berlaku.
+    const refreshedToken = signSession({
+      id: sessionUser.id,
+      name: sessionUser.name,
+      email: sessionUser.email,
+      role: sessionUser.role,
+      version: updatedUser.updatedAt.toISOString(),
+      storeId: sessionUser.storeId,
+      storeName: sessionUser.storeName,
+    });
+
+    const response = NextResponse.json({
       success: true,
       message: "Password berhasil diperbarui",
     });
+    response.cookies.set("session", refreshedToken, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "strict",
+      path: "/",
+      maxAge: SESSION_TTL_SECONDS,
+    });
+    return response;
   } catch (error) {
     if (error instanceof ZodError) {
       return NextResponse.json({ error: error.issues[0]?.message }, { status: 400 });

@@ -4,6 +4,14 @@ import { prisma } from "@/lib/prisma";
 import { ADMIN_ONLY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { getSessionUserFromRequest } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
+import { logActivity } from "@/lib/activity-logger";
+import { CAPABILITY_KEYS, parseFeatureConfig } from "@/lib/capabilities";
+import { getTenantCapabilities } from "@/lib/tenant-capabilities";
+import { getTenantPlanLimits } from "@/lib/plan-limits";
+
+const featureConfigSchema = z
+  .record(z.enum(CAPABILITY_KEYS), z.boolean())
+  .optional();
 
 const storeUpdateSchema = z.object({
   name: z.string().min(1, "Nama toko wajib diisi").optional(),
@@ -42,6 +50,7 @@ const storeUpdateSchema = z.object({
     .max(100, "Batas diskon maksimal 100%")
     .optional(),
   costingMethod: z.enum(["FIFO", "FEFO", "AVERAGE"]).optional(),
+  featureConfig: featureConfigSchema,
 });
 
 // GET /api/settings/store
@@ -65,14 +74,24 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: scope.message }, { status: scope.status });
     }
 
-    const store = await prisma.store.findUnique({
-      where: { id: scope.storeId },
-    });
+    const [store, capabilities, planLimits] = await Promise.all([
+      prisma.store.findUnique({
+        where: { id: scope.storeId },
+      }),
+      getTenantCapabilities(scope.storeId),
+      getTenantPlanLimits(scope.storeId),
+    ]);
     if (!store) {
       return NextResponse.json({ error: "Toko tidak ditemukan" }, { status: 404 });
     }
 
-    return NextResponse.json({ data: store });
+    return NextResponse.json({
+      data: {
+        ...store,
+        capabilities,
+        planLimits,
+      },
+    });
   } catch (error) {
     console.error("GET /api/settings/store error:", error);
     return NextResponse.json({ error: "Gagal memuat konfigurasi toko" }, { status: 500 });
@@ -130,10 +149,25 @@ export async function PUT(request: NextRequest) {
 
     const existingStore = await prisma.store.findUnique({
       where: { id: scope.storeId },
-      select: { id: true },
+      select: {
+        id: true,
+        featureConfig: true,
+        taxType: true,
+        taxRate: true,
+        taxInclusive: true,
+        serviceChargeRate: true,
+      },
     });
     if (!existingStore) {
       return NextResponse.json({ error: "Toko tidak ditemukan" }, { status: 404 });
+    }
+
+    if (validated.featureConfig !== undefined) {
+      const merged = {
+        ...parseFeatureConfig(existingStore.featureConfig),
+        ...validated.featureConfig,
+      };
+      updateData.featureConfig = merged;
     }
 
     const store = await prisma.store.update({
@@ -141,7 +175,38 @@ export async function PUT(request: NextRequest) {
       data: updateData,
     });
 
-    return NextResponse.json({ success: true, data: store });
+    // Audit log setiap perubahan konfigurasi toko, pajak, atau modul fitur
+    await logActivity({
+      userId: sessionUser.id,
+      action: "USER_UPDATED",
+      entity: "Store",
+      entityId: store.id,
+      details: {
+        type: "STORE_SETTINGS_UPDATED",
+        taxChanged:
+          validated.taxType !== undefined ||
+          validated.taxRate !== undefined ||
+          validated.taxInclusive !== undefined ||
+          validated.serviceChargeRate !== undefined,
+        previousTax: {
+          taxType: existingStore.taxType,
+          taxRate: Number(existingStore.taxRate),
+          taxInclusive: existingStore.taxInclusive,
+          serviceChargeRate: Number(existingStore.serviceChargeRate),
+        },
+        nextTax: {
+          taxType: store.taxType,
+          taxRate: Number(store.taxRate),
+          taxInclusive: store.taxInclusive,
+          serviceChargeRate: Number(store.serviceChargeRate),
+        },
+        featureConfigUpdated: validated.featureConfig !== undefined,
+      },
+    });
+
+    const capabilities = await getTenantCapabilities(scope.storeId);
+
+    return NextResponse.json({ success: true, data: { ...store, capabilities } });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(

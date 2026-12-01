@@ -136,17 +136,20 @@ export function verifyMidtransSignature(body: {
     .createHash("sha512")
     .update(`${body.order_id}${body.status_code}${body.gross_amount}${key}`)
     .digest("hex");
-  const received = body.signature_key;
-  if (expected.length !== received.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(received));
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const receivedBuf = Buffer.from(body.signature_key, "utf8");
+  if (expectedBuf.length !== receivedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, receivedBuf);
 }
 
 /** Verifikasi callback token Xendit. */
 export function verifyXenditCallbackToken(receivedToken: string | null): boolean {
   const expected = process.env.XENDIT_CALLBACK_TOKEN;
   if (!expected || !receivedToken) return false;
-  if (expected.length !== receivedToken.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(receivedToken));
+  const expectedBuf = Buffer.from(expected, "utf8");
+  const receivedBuf = Buffer.from(receivedToken, "utf8");
+  if (expectedBuf.length !== receivedBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, receivedBuf);
 }
 
 export function midtransIsSettled(transactionStatus: string, fraudStatus?: string): boolean {

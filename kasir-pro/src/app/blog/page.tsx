@@ -10,6 +10,7 @@ import {
 import { LandingPageShell } from "@/components/landing/landing-page-shell";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
@@ -129,7 +130,7 @@ export default function BlogIndexPage() {
             >
               <CardHeader className="pb-3 space-y-2.5">
                 <div className="flex items-center justify-between">
-                  <Badge variant="secondary" className="text-[10px] font-bold bg-slate-100 text-slate-700">
+                  <Badge variant="secondary" className={`text-[10px] font-bold ${statusColorClasses("slateStrong")}`}>
                     {art.category}
                   </Badge>
                   <span className="text-[11px] text-slate-400 font-medium">
@@ -149,7 +150,7 @@ export default function BlogIndexPage() {
 
                 <div className="flex flex-wrap gap-1.5 pt-2">
                   {art.tags.map((t, idx) => (
-                    <span key={idx} className="text-[10px] font-medium bg-slate-50 text-slate-600 px-2 py-0.5 rounded-md border border-slate-200/60">
+                    <span key={idx} className={`text-[10px] font-medium px-2 py-0.5 rounded-md border ${statusColorClasses("tagMuted")}`}>
                       #{t}
                     </span>
                   ))}

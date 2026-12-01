@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   APP_ROLES,
+  PLATFORM_ROLES,
   SUPER_ADMIN_ROLES,
   ADMIN_ONLY_ROLES,
   hasRequiredRole,
@@ -150,4 +152,40 @@ test("subscriptionUpdateSchema memvalidasi aksi kelola langganan", () => {
 
   // Aksi tak dikenal ditolak
   assert.equal(subscriptionUpdateSchema.safeParse({ action: "DROP_TABLE" }).success, false);
+});
+
+// ═══════════════════════════════════════════════════════════════
+// R-066 — seeder demo global hanya untuk peran platform
+// ═══════════════════════════════════════════════════════════════
+
+const seedDemoRoute = readFileSync(
+  new URL("../src/app/api/admin/seed-demo/route.ts", import.meta.url),
+  "utf8"
+);
+
+test("gate peran: SUPER_ADMIN lolos gerbang platform, ADMIN/MANAGER tenant tidak", () => {
+  // Predikat gerbang yang dipakai route — peran platform lewat, peran tenant ditolak.
+  assert.equal(hasRequiredRole("SUPER_ADMIN", PLATFORM_ROLES), true);
+  assert.equal(hasRequiredRole("ADMIN", PLATFORM_ROLES), false);
+  assert.equal(hasRequiredRole("MANAGER", PLATFORM_ROLES), false);
+  assert.equal(hasRequiredRole("CASHIER", PLATFORM_ROLES), false);
+  assert.equal(hasRequiredRole(null, PLATFORM_ROLES), false);
+});
+
+test("POST /api/admin/seed-demo memakai helper peran platform dan MENOLAK 403 sebelum seeder (R-066)", () => {
+  // Memakai helper peran yang sudah ada di rbac.ts, bukan daftar peran baru di route.
+  assert.match(seedDemoRoute, /hasRequiredRole\(sessionUser\.role, PLATFORM_ROLES\)/);
+  // Sesi ADMIN tenant (owner) tidak lagi menjadi syarat akses.
+  assert.doesNotMatch(seedDemoRoute, /ADMIN_ONLY_ROLES|ADMIN_MANAGER_ROLES|ADMIN_CASHIER_ROLES/);
+
+  // Semua keputusan otorisasi berada SEBELUM pemanggilan seeder.
+  const beforeSeeder = seedDemoRoute.slice(0, seedDemoRoute.indexOf("await runDemoSeeding()"));
+  assert.ok(beforeSeeder.length > 0, "pemanggilan seeder harus ada di route");
+  assert.match(beforeSeeder, /status: 401/); // tanpa sesi/secret
+  assert.match(beforeSeeder, /status: 403/); // sesi non-platform
+  assert.match(beforeSeeder, /SUPER_ADMIN/); // pesan menunjuk peran yang benar
+
+  // Jalur shared-secret server-to-server tetap dihormati dan fail-closed.
+  assert.match(seedDemoRoute, /x-seed-key/i);
+  assert.match(seedDemoRoute, /SEED_ADMIN_SECRET/);
 });

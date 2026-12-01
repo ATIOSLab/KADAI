@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { settleInvoice } from "@/lib/billing-service";
+import { refundInvoice } from "@/lib/billing-refund";
 import { createPaymentIntent } from "@/lib/payment/providers";
 import { SUPER_ADMIN_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { getSessionUserFromRequest } from "@/lib/session";
+import type { SessionUser } from "@/lib/session";
 import { handleApiError, jsonOk } from "@/lib/api-response";
 
 const updateSchema = z
@@ -21,7 +23,7 @@ const checkoutSchema = z.object({
 });
 
 async function requireAdmin(request: NextRequest): Promise<
-  { sessionUser: { name: string } } | { error: NextResponse }
+  { sessionUser: SessionUser } | { error: NextResponse }
 > {
   const sessionUser = getSessionUserFromRequest(request);
   if (!sessionUser) {
@@ -57,6 +59,7 @@ export async function PATCH(
         paymentProof: validated.paymentProof,
         notes: validated.notes,
         providerRef: validated.providerRef,
+        actorUserId: auth.sessionUser.id,
       });
       return jsonOk(
         result,
@@ -66,13 +69,47 @@ export async function PATCH(
       );
     }
 
-    const invoice = await prisma.paymentInvoice.update({
-      where: { id },
+    if (validated.action === "REFUND") {
+      // KD-3: refund WAJIB membalik seluruh efek SETTLE secara idempoten.
+      const result = await refundInvoice({
+        invoiceId: id,
+        actorUserId: auth.sessionUser.id,
+        notes: validated.notes,
+      });
+      return jsonOk(
+        result,
+        result.alreadyRefunded
+          ? "Tagihan ini sudah di-refund sebelumnya"
+          : "Tagihan di-refund; langganan dipulihkan dan komisi mitra dibalik"
+      );
+    }
+
+    // FAIL hanya sah untuk tagihan PENDING — jangan menimpa tagihan SETTLED/REFUNDED
+    const claim = await prisma.paymentInvoice.updateMany({
+      where: { id, status: "PENDING" },
       data: {
-        status: validated.action === "FAIL" ? "FAILED" : "REFUNDED",
+        status: "FAILED",
         notes: validated.notes,
       },
     });
+    if (claim.count !== 1) {
+      const existing = await prisma.paymentInvoice.findUnique({
+        where: { id },
+        select: { status: true },
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "Tagihan tidak ditemukan" }, { status: 404 });
+      }
+      return NextResponse.json(
+        {
+          success: false,
+          error: `Tagihan berstatus ${existing.status} tidak dapat ditandai gagal`,
+          code: "INVOICE_STATUS_LOCKED",
+        },
+        { status: 409 }
+      );
+    }
+    const invoice = await prisma.paymentInvoice.findUnique({ where: { id } });
     return jsonOk(invoice, "Status tagihan diperbarui");
   } catch (error) {
     return handleApiError(error, "PATCH /api/billing/invoices/[id]", "Gagal memperbarui tagihan");
@@ -98,8 +135,11 @@ export async function POST(
     if (!invoice) {
       return NextResponse.json({ error: "Tagihan tidak ditemukan" }, { status: 404 });
     }
-    if (invoice.status === "SETTLED") {
-      return NextResponse.json({ error: "Tagihan sudah lunas" }, { status: 409 });
+    if (invoice.status !== "PENDING") {
+      return NextResponse.json(
+        { error: `Tagihan berstatus ${invoice.status} tidak dapat dibuatkan sesi pembayaran baru` },
+        { status: 409 }
+      );
     }
 
     const intent = await createPaymentIntent(provider, {

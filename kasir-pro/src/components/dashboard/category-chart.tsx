@@ -34,11 +34,11 @@ export function CategoryChart({
       description={description}
       filter={filter}
     >
-      <div className="flex-1 min-h-[350px] w-full">
+      <div className="h-[350px] w-full min-w-0">
           {loading ? (
             <Skeleton className="h-full w-full" />
           ) : (
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height={350} minWidth={0}>
               <PieChart>
                 <Pie
                   data={data}

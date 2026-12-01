@@ -15,6 +15,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Button } from "@/components/ui/button";
 import { StatCard } from "@/components/shared/stat-card";
 import { PageHeader } from "@/components/shared/page-header";
+import { ErrorState } from "@/components/shared/error-state";
 import { StatusBadge, ownerStatusTone } from "@/components/shared/status-badge";
 import { apiFetch } from "@/lib/api";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -42,21 +43,25 @@ interface PlatformOwner {
 export default function PlatformDashboardPage() {
   const [owners, setOwners] = useState<PlatformOwner[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const load = async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const res = await apiFetch<{ data: PlatformOwner[] }>(
+        "/api/platform/owners?includeInactive=true"
+      );
+      setOwners(res.data || []);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : "Gagal memuat data platform");
+    } finally {
+      setLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await apiFetch<{ data: PlatformOwner[] }>(
-          "/api/platform/owners?includeInactive=true"
-        );
-        setOwners(res.data || []);
-      } catch {
-        // biarkan kosong — halaman hanya untuk SUPER_ADMIN
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
+    void load();
   }, []);
 
   const total = owners.length;
@@ -93,6 +98,10 @@ export default function PlatformDashboardPage() {
           </Link>
         </Button>
       </PageHeader>
+
+      {loadError && !loading ? (
+        <ErrorState compact message={loadError} onRetry={() => void load()} />
+      ) : null}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
@@ -148,9 +157,9 @@ export default function PlatformDashboardPage() {
           </CardContent>
         </Card>
 
-        <Card className="lg:col-span-2 border-amber-200 bg-amber-50/40">
+        <Card className="lg:col-span-2 border-amber-200 bg-amber-50/40 dark:border-amber-500/30 dark:bg-amber-950/25">
           <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-sm text-amber-800">
+            <CardTitle className="flex items-center gap-2 text-sm text-amber-800 dark:text-amber-300">
               <AlertTriangle className="h-4 w-4" /> Perlu Perhatian
             </CardTitle>
             <CardDescription>Owner nonaktif atau belum pernah login</CardDescription>

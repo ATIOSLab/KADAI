@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { apiFetch, ApiError } from "@/lib/api";
 
 interface SupervisorPinDialogProps {
   open: boolean;
@@ -37,40 +38,44 @@ export function SupervisorPinDialog({
 
   const handleVerify = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pin.trim()) {
-      toast.error("PIN wajib diisi");
+    if (pin.trim().length < 6) {
+      toast.error("PIN Supervisor minimal 6 digit");
       return;
     }
 
     try {
       setLoading(true);
-      const res = await fetch("/api/auth/verify-pin", {
+      const data = await apiFetch<{
+        message?: string;
+        supervisor: { id: string; name: string; role: string };
+      }>("/api/auth/verify-pin", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pin }),
+        body: { pin },
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "PIN Supervisor tidak valid");
-        setPin("");
-        return;
-      }
 
       toast.success(data.message || "Otorisasi berhasil");
       const verifiedPin = pin;
       onAuthorized(data.supervisor, verifiedPin);
       setPin("");
       onOpenChange(false);
-    } catch {
-      toast.error("Terjadi kesalahan jaringan");
+    } catch (err) {
+      toast.error(
+        err instanceof ApiError ? err.message : "PIN Supervisor tidak valid"
+      );
+      setPin("");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) setPin("");
+        onOpenChange(next);
+      }}
+    >
       <DialogContent className="sm:max-w-sm neo-border neo-shadow text-center">
         <DialogHeader>
           <div className="size-12 rounded-2xl bg-primary/10 neo-border mx-auto flex items-center justify-center text-primary mb-2">
@@ -112,7 +117,7 @@ export function SupervisorPinDialog({
             </Button>
             <Button
               type="submit"
-              disabled={loading || pin.length < 4}
+              disabled={loading || pin.length < 6}
               className="w-full neo-border neo-shadow font-black bg-primary text-primary-foreground text-xs"
             >
               {loading ? (

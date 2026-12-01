@@ -15,17 +15,17 @@ export const KADAI_CHART_THEME = {
     axis: "#64748B",          // Axis Label Text
   },
 
-  // Standard Tooltip Container Styling
+  // Standard Tooltip Container Styling (theme-aware via CSS design tokens)
   tooltipStyle: {
-    backgroundColor: "#FFFFFF",
-    borderColor: "#E2E8F0",
+    backgroundColor: "var(--card, #FFFFFF)",
+    borderColor: "var(--border, #E2E8F0)",
     borderWidth: "1px",
     borderRadius: "12px",
-    boxShadow: "0 4px 12px 0 rgba(0, 0, 0, 0.08)",
+    boxShadow: "0 4px 12px 0 rgba(0, 0, 0, 0.12)",
     padding: "10px 14px",
     fontSize: "12px",
     fontFamily: "var(--font-sans), 'Plus Jakarta Sans', sans-serif",
-    color: "#0F172A",
+    color: "var(--foreground, #0F172A)",
   },
 
   // Currency axis formatter (100rb, 2.5jt, 1.2M)
@@ -46,22 +46,22 @@ export const KADAI_CHART_THEME = {
   // Standard Cartesian Grid Props
   gridProps: {
     strokeDasharray: "3 3",
-    stroke: "#E2E8F0",
+    stroke: "var(--border, #E2E8F0)",
     strokeWidth: 1,
     vertical: false,
   },
 
   // Standard X-Axis Props
   xAxisProps: {
-    stroke: "#64748B",
+    stroke: "var(--muted-foreground, #64748B)",
     fontSize: 11,
     tickLine: false,
-    axisLine: { stroke: "#E2E8F0" },
+    axisLine: { stroke: "var(--border, #E2E8F0)" },
   },
 
   // Standard Y-Axis Props
   yAxisProps: {
-    stroke: "#64748B",
+    stroke: "var(--muted-foreground, #64748B)",
     fontSize: 11,
     tickLine: false,
     axisLine: false,

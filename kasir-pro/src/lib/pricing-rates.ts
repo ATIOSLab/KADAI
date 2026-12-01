@@ -120,9 +120,35 @@ export function calculateSaleTotals({
 }
 
 /**
- * Laba kotor = pendapatan usaha (setelah diskon + service charge) - HPP.
- * PB1 tidak dihitung karena uang itu titipan negara yang hanya lewat di kas.
+ * Nilai pendapatan usaha (penjualan bersih) - KD-1/KD-2.
+ *
+ * `totalAmount` adalah uang yang benar-benar ditagih ke pelanggan: sudah
+ * memuat pembulatan tunai (roundingAmount) dan, pada mode pajak eksklusif,
+ * PB1 yang ditambahkan di atas harga. Mengurangi `taxAmount` menghasilkan
+ * pendapatan barang/jasa + service charge + pembulatan TANPA PB1:
+ *   - eksklusif: PB1 yang ditambahkan dibuang (bukan pendapatan usaha);
+ *   - inklusif : `totalAmount` tidak memuat PB1 tambahan, jadi pengurangan ini
+ *                justru mengeluarkan PB1 yang terkandung di dalam harga.
+ * Satu definisi untuk peredaran bruto (PP 55/2022) dan basis laba kotor.
  */
-export function calculateGrossProfit(totals: SaleTotals, totalCost: Decimal | number | string): Decimal {
-  return totals.netSubtotal.add(totals.serviceCharge).sub(new Decimal(totalCost));
+export interface NetRevenueInput {
+  totalAmount: Decimal | number | string;
+  taxAmount: Decimal | number | string;
+}
+
+export function calculateNetRevenue(totals: NetRevenueInput): Decimal {
+  return new Decimal(totals.totalAmount).sub(new Decimal(totals.taxAmount));
+}
+
+/**
+ * Laba kotor kanonik (KD-1) = penjualan bersih tanpa PB1 (termasuk service
+ * charge dan pembulatan tunai) dikurangi HPP. Satu-satunya rumus laba kotor:
+ * penyimpanan penjualan, KPI laporan, seri grafik, rekap pajak, dan dashboard
+ * wajib memanggil helper ini (KD-4) agar seluruh laporan aditif.
+ */
+export function calculateGrossProfit(
+  totals: NetRevenueInput,
+  totalCost: Decimal | number | string
+): Decimal {
+  return calculateNetRevenue(totals).sub(new Decimal(totalCost));
 }

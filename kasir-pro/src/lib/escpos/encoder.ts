@@ -25,6 +25,7 @@ export interface ReceiptData {
   discountAmount?: number;
   serviceCharge?: number;
   taxAmount?: number;
+  taxLabel?: string | null;
   roundingAmount?: number;
   totalAmount: number;
   paymentType: string;
@@ -143,7 +144,8 @@ export class EscPosEncoder {
 }
 
 function formatRp(val: number): string {
-  return "Rp" + Math.round(val).toLocaleString("id-ID");
+  const safe = Number.isFinite(val) ? Math.round(val) : 0;
+  return (safe < 0 ? "-Rp" : "Rp") + Math.abs(safe).toLocaleString("id-ID");
 }
 
 /**
@@ -243,7 +245,7 @@ export function buildEscPosReceipt(data: ReceiptData, paperWidth: PaperWidth = 5
     enc.twoColumns("Service Charge", formatRp(data.serviceCharge));
   }
   if (data.taxAmount && data.taxAmount > 0) {
-    enc.twoColumns("PB1 / Pajak Resto", formatRp(data.taxAmount));
+    enc.twoColumns(data.taxLabel || "Pajak", formatRp(data.taxAmount));
   }
   if (data.roundingAmount && data.roundingAmount !== 0) {
     const sign = data.roundingAmount > 0 ? "+" : "";

@@ -14,6 +14,7 @@ import {
   CardFooter,
 } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { formatCurrency } from "@/lib/utils";
 import { FadeIn, FadeInStagger, FadeInStaggerItem } from "./fade-in";
 
@@ -203,7 +204,7 @@ export function PricingSection({ plans = [] }: { plans?: LandingPlan[] }) {
                   />
                 )}
                 <span>Tahunan</span>
-                <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                <span className={`inline-flex items-center px-1.5 py-0.5 rounded-full text-[10px] font-extrabold border ${statusColorClasses("successSoft")}`}>
                   Hemat 20%
                 </span>
               </button>

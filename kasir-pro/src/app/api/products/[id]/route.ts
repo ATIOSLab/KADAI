@@ -3,11 +3,15 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { updateProductSchema } from "@/lib/validators/product";
 import { logActivity } from "@/lib/activity-logger";
-import { deleteProductImageByUrl } from "@/lib/product-image";
+import {
+  deleteProductImageByUrl,
+  productImageFileBelongsToStore,
+  productImageUrlAllowedForStore,
+} from "@/lib/product-image";
 import { getSessionUserFromRequest } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import {
-  ADMIN_ONLY_ROLES,
+  ADMIN_MANAGER_ROLES,
   INVENTORY_ROLES,
   hasRequiredRole,
 } from "@/lib/rbac";
@@ -119,6 +123,14 @@ export async function PUT(
       );
     }
 
+    // SEC-010-05: `image` hanya boleh null atau berkas milik tenant pemanggil.
+    if (!productImageUrlAllowedForStore(data.image, scope.storeId)) {
+      return NextResponse.json(
+        { error: "Gambar produk bukan milik toko Anda" },
+        { status: 403 }
+      );
+    }
+
     if (data.sku || data.barcode) {
       // SKU dan barcode dicek per tenant, sesuai @@unique([storeId, barcode]).
       // Pengecekan barcode global membuat SEMUA penyuntingan produk gagal 409:
@@ -190,7 +202,11 @@ export async function PUT(
       include: { category: true },
     });
 
-    if (existingProduct.image && existingProduct.image !== product.image) {
+    if (
+      existingProduct.image &&
+      existingProduct.image !== product.image &&
+      productImageFileBelongsToStore(existingProduct.image, scope.storeId)
+    ) {
       try {
         await deleteProductImageByUrl(existingProduct.image);
       } catch (cleanupError) {
@@ -240,9 +256,9 @@ export async function DELETE(
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    if (!hasRequiredRole(sessionUser.role, ADMIN_ONLY_ROLES)) {
+    if (!hasRequiredRole(sessionUser.role, ADMIN_MANAGER_ROLES)) {
       return NextResponse.json(
-        { error: "Hanya admin yang dapat menonaktifkan produk" },
+        { error: "Hanya admin atau manager yang dapat menonaktifkan produk" },
         { status: 403 }
       );
     }
@@ -268,7 +284,10 @@ export async function DELETE(
       data: { isActive: false },
     });
 
-    if (existingProduct.image) {
+    if (
+      existingProduct.image &&
+      productImageFileBelongsToStore(existingProduct.image, scope.storeId)
+    ) {
       try {
         await deleteProductImageByUrl(existingProduct.image);
       } catch (cleanupError) {

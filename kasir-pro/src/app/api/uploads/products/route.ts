@@ -4,9 +4,11 @@ import { INVENTORY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import {
   deleteProductImageByUrl,
   getProductImageRules,
+  productImageFileBelongsToStore,
   saveProductImage,
 } from "@/lib/product-image";
 import { getSessionUserFromRequest } from "@/lib/session";
+import { resolveTenantScope } from "@/lib/tenant-scope";
 
 export const runtime = "nodejs";
 
@@ -22,6 +24,11 @@ export async function POST(request: NextRequest) {
         { error: "Role Anda tidak dapat mengupload gambar produk" },
         { status: 403 }
       );
+    }
+
+    const scope = await resolveTenantScope(sessionUser);
+    if (!scope.ok) {
+      return NextResponse.json({ error: scope.message }, { status: scope.status });
     }
 
     if (Number(request.headers.get("content-length")) > 6 * 1024 * 1024) {
@@ -41,7 +48,8 @@ export async function POST(request: NextRequest) {
         !validImageContent(new Uint8Array(await file.arrayBuffer()), file.type)) {
       return NextResponse.json({ error: "Isi file gambar tidak valid" }, { status: 400 });
     }
-    const uploaded = await saveProductImage(file);
+    // Nama berkas diberi prefiks storeId pemanggil → sumber kepemilikan saat dihapus.
+    const uploaded = await saveProductImage(file, scope.storeId);
 
     return NextResponse.json({
       data: {
@@ -72,6 +80,11 @@ export async function DELETE(request: NextRequest) {
       );
     }
 
+    const scope = await resolveTenantScope(sessionUser);
+    if (!scope.ok) {
+      return NextResponse.json({ error: scope.message }, { status: scope.status });
+    }
+
     const body = await request.json();
     const imageUrl =
       typeof body?.url === "string" && body.url.trim().length > 0
@@ -82,6 +95,16 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json(
         { error: "URL gambar wajib dikirim" },
         { status: 400 }
+      );
+    }
+
+    // SEC-010-01: URL dari klien dipercaya apa adanya sebelumnya → berkas tenant
+    // lain bisa dihapus. Nama berkas menyertakan storeId pembuatnya; tolak bila
+    // bukan milik tenant pemanggil.
+    if (!productImageFileBelongsToStore(imageUrl, scope.storeId)) {
+      return NextResponse.json(
+        { error: "Gambar bukan milik toko Anda" },
+        { status: 403 }
       );
     }
 

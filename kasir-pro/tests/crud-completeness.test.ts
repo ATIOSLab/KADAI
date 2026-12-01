@@ -108,7 +108,7 @@ test("UI benar-benar memakai endpoint baru", () => {
 test("navigasi memuat halaman Satuan untuk peran yang mengelola produk", () => {
   const nav = baca("src/components/layout/navigation.ts");
   assert.match(nav, /href: "\/units"/);
-  assert.match(nav, /label: "Satuan & Kemasan"/);
+  assert.match(nav, /label: "Satuan"/);
 });
 
 test("migrasi menambahkan aksi audit untuk data induk", () => {

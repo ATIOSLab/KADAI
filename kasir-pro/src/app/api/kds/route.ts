@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getServerSessionUser } from "@/lib/session";
 import { KDS_ROLES, hasRequiredRole } from "@/lib/rbac";
-import { Prisma } from "@prisma/client";
+import { KDSStatus, Prisma, StationType } from "@prisma/client";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import { checkFeature } from "@/lib/plan-limits";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
+import { logActivity } from "@/lib/activity-logger";
 
 export async function GET(req: NextRequest) {
   try {
@@ -30,6 +32,10 @@ export async function GET(req: NextRequest) {
     if (!featureCheck.allowed) {
       return NextResponse.json({ error: featureCheck.message }, { status: 403 });
     }
+    const capCheck = await requireTenantCapability(scope.storeId, "kitchenDisplay");
+    if (!capCheck.allowed) {
+      return NextResponse.json({ error: capCheck.message, code: capCheck.code }, { status: 403 });
+    }
 
     const { searchParams } = new URL(req.url);
     const station = searchParams.get("station"); // KITCHEN, BAR, or null for ALL
@@ -44,7 +50,10 @@ export async function GET(req: NextRequest) {
     };
 
     if (station && station !== "ALL") {
-      whereClause.station = station as any;
+      if (!Object.values(StationType).includes(station as StationType)) {
+        return NextResponse.json({ error: "Filter stasiun dapur tidak valid" }, { status: 400 });
+      }
+      whereClause.station = station as StationType;
     }
 
     if (outletId && outletId !== "ALL") {
@@ -110,19 +119,43 @@ export async function PUT(req: NextRequest) {
     if (!featureCheck.allowed) {
       return NextResponse.json({ error: featureCheck.message }, { status: 403 });
     }
+    const capCheck = await requireTenantCapability(scope.storeId, "kitchenDisplay");
+    if (!capCheck.allowed) {
+      return NextResponse.json({ error: capCheck.message, code: capCheck.code }, { status: 403 });
+    }
 
     const body = await req.json();
     const { id, status } = body;
 
-    if (!id || !status) {
+    if (!id || typeof id !== "string" || !status || !Object.values(KDSStatus).includes(status as KDSStatus)) {
       return NextResponse.json(
-        { error: "ID dan status wajib disertakan" },
+        { error: "ID dan status tiket dapur yang valid wajib disertakan" },
         { status: 400 }
       );
     }
 
+    const owned = await prisma.kDSOrder.findFirst({
+      where: {
+        id,
+        sale: { outlet: { storeId: scope.storeId }, isVoided: false },
+      },
+      select: { id: true, status: true },
+    });
+    if (!owned) {
+      return NextResponse.json(
+        { error: "Tiket dapur tidak ditemukan atau transaksi telah dibatalkan" },
+        { status: 404 }
+      );
+    }
+    if (owned.status === "CANCELED" || owned.status === "SERVED") {
+      return NextResponse.json(
+        { error: `Tiket berstatus ${owned.status} sudah final dan tidak dapat diubah` },
+        { status: 409 }
+      );
+    }
+
     const now = new Date();
-    const updateData: any = { status };
+    const updateData: Prisma.KDSOrderUpdateInput = { status: status as KDSStatus };
 
     if (status === "COOKING") {
       updateData.startedAt = now;
@@ -132,20 +165,17 @@ export async function PUT(req: NextRequest) {
       updateData.servedAt = now;
     }
 
-    const owned = await prisma.kDSOrder.findFirst({
-      where: { id, sale: { outlet: { storeId: scope.storeId } } },
-      select: { id: true },
-    });
-    if (!owned) {
-      return NextResponse.json(
-        { error: "Tiket dapur tidak ditemukan" },
-        { status: 404 }
-      );
-    }
-
     const updated = await prisma.kDSOrder.update({
       where: { id },
       data: updateData,
+    });
+
+    await logActivity({
+      userId: sessionUser.id,
+      action: "KDS_STATUS_CHANGED",
+      entity: "KDSOrder",
+      entityId: updated.id,
+      details: { from: owned.status, to: status },
     });
 
     return NextResponse.json({ data: updated });

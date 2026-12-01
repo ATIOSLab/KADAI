@@ -383,6 +383,7 @@ export function KadaiLockup({
       alt={alt}
       width={calculatedWidth}
       height={height}
+      loading={priority ? "eager" : undefined}
       priority={priority}
       className={cn("object-contain shrink-0 select-none", className)}
     />

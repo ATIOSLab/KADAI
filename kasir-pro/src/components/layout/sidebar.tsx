@@ -1,23 +1,29 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LogOut, Store, UserRound } from "lucide-react";
+import { useTheme } from "next-themes";
+import { LogOut, UserRound } from "lucide-react";
 import { isActivePath, navigationSections } from "@/components/layout/navigation";
 import { getDefaultPathForRole } from "@/lib/rbac";
 import { useLogout } from "@/hooks/use-logout";
 import { cn } from "@/lib/utils";
-import type { SessionUser } from "@/lib/session";
+import type { ClientSessionUser } from "@/hooks/use-session-user";
 import { KadaiLogoMark, KadaiLockup } from "@/components/shared/kadai-logo";
 
 interface SidebarProps {
   collapsed: boolean;
-  currentUser: SessionUser | null;
+  currentUser: ClientSessionUser | null;
 }
 
 export function Sidebar({ collapsed, currentUser }: SidebarProps) {
   const pathname = usePathname();
   const { logout, isPending } = useLogout();
+  const { resolvedTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const logoVariant = mounted && resolvedTheme === "dark" ? "on-dark" : "on-light";
   const visibleSections = navigationSections
     .map((section) => ({
       ...section,
@@ -28,17 +34,22 @@ export function Sidebar({ collapsed, currentUser }: SidebarProps) {
           !item.businessTypes ||
           !currentUser?.businessType ||
           item.businessTypes.includes(currentUser.businessType);
-        return matchesRole && matchesBusiness;
+        const matchesCapability =
+          !item.capability ||
+          !currentUser?.capabilities ||
+          currentUser.capabilities[item.capability] !== false;
+        return matchesRole && matchesBusiness && matchesCapability;
       }),
     }))
     .filter((section) => section.items.length > 0);
   const roleLabelMap: Record<string, string> = {
+    SUPER_ADMIN: "Super Admin",
     ADMIN: "Owner (Admin)",
     MANAGER: "Manager Cabang",
     CASHIER: "Kasir POS",
     KITCHEN: "Dapur & Bar (KDS)",
     INVENTORY: "Staf Gudang",
-    ACCOUNTANT: "Akuntan SAK EMKM",
+    ACCOUNTANT: "Akuntan",
   };
   const roleLabel = currentUser?.role ? roleLabelMap[currentUser.role] || currentUser.role : "Kasir";
   const homeHref = getDefaultPathForRole(currentUser?.role);
@@ -56,14 +67,14 @@ export function Sidebar({ collapsed, currentUser }: SidebarProps) {
           <Link
             href={homeHref}
             className={cn(
-              "flex min-w-0 flex-1 items-center gap-2.5",
+              "flex min-h-10 min-w-0 flex-1 items-center gap-2.5",
               collapsed && "justify-center"
             )}
           >
             {collapsed ? (
-              <KadaiLogoMark size={28} variant="on-light" className="shrink-0" />
+              <KadaiLogoMark size={28} variant={logoVariant} className="shrink-0" />
             ) : (
-              <KadaiLockup variant="on-light" height={28} className="h-7 w-auto" />
+              <KadaiLockup variant={logoVariant} height={28} priority className="h-7 w-auto" />
             )}
           </Link>
         </div>
@@ -87,15 +98,16 @@ export function Sidebar({ collapsed, currentUser }: SidebarProps) {
                       key={item.href}
                       href={item.href}
                       title={collapsed ? item.label : undefined}
+                      aria-current={active ? "page" : undefined}
                       className={cn(
-                        "flex h-9 items-center gap-2 rounded-md px-2 text-sm font-medium transition-colors",
+                        "flex min-h-10 items-center gap-2 rounded-md px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                         active
-                          ? "bg-sidebar-accent text-sidebar-accent-foreground"
-                          : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+                          ? "bg-primary/10 text-primary font-semibold border border-primary/15 shadow-2xs"
+                          : "text-sidebar-foreground/80 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground border border-transparent",
                         collapsed && "justify-center"
                       )}
                     >
-                      <Icon className="size-4 shrink-0" />
+                      <Icon className={cn("size-4 shrink-0", active && "text-primary")} />
                       {!collapsed && <span className="truncate">{item.label}</span>}
                     </Link>
                   );
@@ -129,7 +141,7 @@ export function Sidebar({ collapsed, currentUser }: SidebarProps) {
                   type="button"
                   onClick={logout}
                   disabled={isPending}
-                  className="inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
+                  className="inline-flex size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"
                   aria-label={isPending ? "Sedang keluar" : "Keluar"}
                 >
                   <LogOut className="size-4" />

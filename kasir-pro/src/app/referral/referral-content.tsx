@@ -21,6 +21,7 @@ import { SiteFooter } from "@/components/landing/site-footer";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { apiFetch, ApiError } from "@/lib/api";
 
 export function ReferralContent() {
   const [fullName, setFullName] = useState("");
@@ -52,10 +53,17 @@ export function ReferralContent() {
     setError(null);
 
     try {
-      const res = await fetch("/api/referrals/register", {
+      const json = await apiFetch<{
+        data: {
+          referralCode: string;
+          referralLink: string;
+          commissionRate: number;
+          fullName: string;
+        };
+        isExisting?: boolean;
+      }>("/api/referrals/register", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: {
           fullName,
           phone,
           email,
@@ -63,13 +71,8 @@ export function ReferralContent() {
           bankAccountNumber,
           bankAccountName,
           notes: notes || undefined,
-        }),
+        },
       });
-
-      const json = await res.json();
-      if (!res.ok) {
-        throw new Error(json.error || "Gagal mendaftarkan mitra referral");
-      }
 
       setPartnerResult({
         referralCode: json.data.referralCode,
@@ -79,7 +82,7 @@ export function ReferralContent() {
         isExisting: json.isExisting || false,
       });
     } catch (err: unknown) {
-      if (err instanceof Error) {
+      if (err instanceof ApiError || err instanceof Error) {
         setError(err.message);
       } else {
         setError("Terjadi gangguan jaringan");

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
@@ -29,9 +30,17 @@ import {
   Edit,
   Save,
   X,
+  Sliders,
+  Lock,
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api";
 import { paginateItems } from "@/lib/pagination";
+import {
+  CAPABILITY_DEFINITIONS,
+  type CapabilityKey,
+  type CapabilityMap,
+} from "@/lib/capabilities";
+import type { PlanLimits } from "@/lib/plan-limits";
 
 interface StoreData {
   id: string;
@@ -52,6 +61,8 @@ interface StoreData {
     maxCashierDiscountPercent: number;
   enableRounding: boolean;
   costingMethod: "FIFO" | "FEFO" | "AVERAGE";
+  capabilities?: CapabilityMap;
+  planLimits?: PlanLimits | null;
 }
 
 interface UserData {
@@ -60,14 +71,33 @@ interface UserData {
   email: string;
   role: string;
   isActive: boolean;
+  outletId?: string | null;
+  outlet?: { id: string; name: string; code: string } | null;
   lastLoginAt: string | null;
   createdAt: string;
 }
+
+interface OutletOption {
+  id: string;
+  name: string;
+  code: string;
+  isActive: boolean;
+}
+
+const STORE_TAX_DEFAULT_RATE: Record<string, number> = {
+  PB1_10: 10,
+  PPN_11: 11,
+  PPN_12: 12,
+  NONE: 0,
+};
 
 export default function SettingsPage() {
   // Store state
   const [loadingStore, setLoadingStore] = useState(true);
   const [savingStore, setSavingStore] = useState(false);
+  const [capabilities, setCapabilities] = useState<CapabilityMap | null>(null);
+  const [planLimits, setPlanLimits] = useState<PlanLimits | null>(null);
+  const [savingCapabilities, setSavingCapabilities] = useState(false);
   const [storeForm, setStoreForm] = useState({
     name: "",
     address: "",
@@ -90,6 +120,7 @@ export default function SettingsPage() {
 
   // Users state
   const [users, setUsers] = useState<UserData[]>([]);
+  const [outlets, setOutlets] = useState<OutletOption[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [userPage, setUserPage] = useState(1);
   const [userPageSize, setUserPageSize] = useState(10);
@@ -105,12 +136,14 @@ export default function SettingsPage() {
     email: string;
     password: string;
     role: string;
+    outletId: string;
     supervisorPin: string;
   }>({
     name: "",
     email: "",
     password: "",
     role: "CASHIER",
+    outletId: "",
     supervisorPin: "",
   });
   const [savingUser, setSavingUser] = useState(false);
@@ -141,6 +174,10 @@ export default function SettingsPage() {
                 enableRounding: Boolean(res.data.enableRounding),
         costingMethod: (res.data.costingMethod as any) || "FIFO",
       });
+      if (res.data.capabilities) {
+        setCapabilities(res.data.capabilities);
+      }
+      setPlanLimits(res.data.planLimits ?? null);
     } catch {
       toast.error("Gagal memuat konfigurasi toko");
     } finally {
@@ -165,12 +202,22 @@ export default function SettingsPage() {
     }
   }, []);
 
+  const fetchOutlets = useCallback(async () => {
+    try {
+      const res = await apiFetch<{ data: OutletOption[] }>("/api/outlets");
+      setOutlets((res.data || []).filter((o) => o.isActive));
+    } catch {
+      // Optional outlet selector fallback
+    }
+  }, []);
+
   useEffect(() => {
     queueMicrotask(() => {
       void fetchStore();
       void fetchUsers();
+      void fetchOutlets();
     });
-  }, [fetchStore, fetchUsers]);
+  }, [fetchStore, fetchUsers, fetchOutlets]);
 
   // ── Save Store ──
   const handleSaveStore = async () => {
@@ -209,6 +256,35 @@ export default function SettingsPage() {
     }
   };
 
+  // ── Save Modular Capabilities ──
+  const handleToggleCapability = (key: CapabilityKey, nextVal: boolean) => {
+    setCapabilities((prev) => (prev ? { ...prev, [key]: nextVal } : prev));
+  };
+
+  const handleSaveCapabilities = async () => {
+    if (!capabilities) return;
+    setSavingCapabilities(true);
+    try {
+      const res = await apiFetch<{ data?: { capabilities?: CapabilityMap } }>(
+        "/api/settings/store",
+        {
+          method: "PUT",
+          body: { featureConfig: capabilities },
+        }
+      );
+      if (res.data?.capabilities) {
+        setCapabilities(res.data.capabilities);
+      }
+      toast.success("Pengaturan fitur usaha disimpan. Muat ulang halaman bila menu navigasi berubah.");
+    } catch (err) {
+      const message =
+        err instanceof ApiError ? err.message : "Gagal menyimpan fitur usaha";
+      toast.error(message);
+    } finally {
+      setSavingCapabilities(false);
+    }
+  };
+
   // ── Open Add User Dialog ──
   const openAddUser = () => {
     setUserForm({
@@ -216,6 +292,7 @@ export default function SettingsPage() {
       email: "",
       password: "",
       role: "CASHIER",
+      outletId: "",
       supervisorPin: "",
     });
     setUserDialog({ open: true, mode: "add" });
@@ -228,6 +305,7 @@ export default function SettingsPage() {
       email: user.email,
       password: "",
       role: user.role,
+      outletId: user.outletId || user.outlet?.id || "",
       supervisorPin: "",
     });
     setUserDialog({ open: true, mode: "edit", userId: user.id });
@@ -251,6 +329,7 @@ export default function SettingsPage() {
           method: "POST",
           body: {
             ...userForm,
+            outletId: userForm.outletId || null,
             supervisorPin: userForm.supervisorPin || undefined,
           },
         });
@@ -260,6 +339,7 @@ export default function SettingsPage() {
           name: userForm.name,
           email: userForm.email,
           role: userForm.role,
+          outletId: userForm.outletId || null,
         };
         if (userForm.password) payload.password = userForm.password;
         if (userForm.supervisorPin) payload.supervisorPin = userForm.supervisorPin;
@@ -344,6 +424,7 @@ export default function SettingsPage() {
   return (
     <div className="max-w-4xl mx-auto space-y-6 animate-slide-up">
       <PageHeader
+        eyebrow="Sistem & Multi-Cabang"
         title="Pengaturan"
         description="Kelola konfigurasi toko dan pengguna"
         icon={Settings}
@@ -369,26 +450,27 @@ export default function SettingsPage() {
           ) : (
             <>
               {/* Profil Legalitas & Status Pajak RI */}
-              <div className="p-4 rounded-xl border border-primary/20 bg-orange-50/40 space-y-3.5 mb-2">
-                <div className="flex items-center justify-between">
+              <div className="p-4 rounded-xl border border-primary/20 bg-orange-50/40 dark:bg-orange-950/25 space-y-3.5 mb-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h4 className="text-xs font-black uppercase tracking-wider text-slate-900 flex items-center gap-2">
+                    <h4 className="text-xs font-black uppercase tracking-wider text-foreground flex items-center gap-2">
                       <Store className="size-4 text-primary" />
                       Status Pajak & Legalitas Badan Usaha RI
                     </h4>
-                    <p className="text-[11px] text-slate-600 mt-0.5">
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
                       Sesuai regulasi perpajakan & perizinan berusaha OSS Republik Indonesia.
                     </p>
                   </div>
-                  <Badge variant="outline" className={storeForm.taxStatus === "NON_PKP" ? "bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] font-bold" : "bg-orange-50 text-orange-700 border-orange-200 text-[10px] font-bold"}>
+                  <Badge variant="outline" className={`${statusColorClasses(storeForm.taxStatus === "NON_PKP" ? "success" : "caution")} text-[10px] font-bold`}>
                     {storeForm.taxStatus === "NON_PKP" ? "Badan Usaha Non-PKP" : "Pengusaha Kena Pajak (PKP)"}
                   </Badge>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-bold">Status Pajak Usaha</Label>
+                    <Label htmlFor="store-tax-status" className="text-xs font-bold">Status Pajak Usaha</Label>
                     <select
+                      id="store-tax-status"
                       value={storeForm.taxStatus}
                       onChange={(e: any) => {
                         const val = e.target.value as "NON_PKP" | "PKP";
@@ -406,8 +488,9 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-bold">Bentuk Badan Usaha</Label>
+                    <Label htmlFor="store-legal-entity" className="text-xs font-bold">Bentuk Badan Usaha</Label>
                     <select
+                      id="store-legal-entity"
                       value={storeForm.legalEntityType}
                       onChange={(e: any) =>
                         setStoreForm({ ...storeForm, legalEntityType: e.target.value })
@@ -429,8 +512,9 @@ export default function SettingsPage() {
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-bold">Nama Resmi Badan Usaha</Label>
+                    <Label htmlFor="store-legal-name" className="text-xs font-bold">Nama Resmi Badan Usaha</Label>
                     <Input
+                      id="store-legal-name"
                       placeholder="Contoh: PT Kopi Indonesia Makmur"
                       value={storeForm.legalName}
                       onChange={(e) =>
@@ -441,8 +525,9 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-bold">NIB OSS-RBA (13 Digit)</Label>
+                    <Label htmlFor="store-nib" className="text-xs font-bold">NIB OSS-RBA (13 Digit)</Label>
                     <Input
+                      id="store-nib"
                       placeholder="Contoh: 0123456789123"
                       value={storeForm.nib}
                       onChange={(e) =>
@@ -453,10 +538,11 @@ export default function SettingsPage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <Label className="text-xs font-bold">
+                    <Label htmlFor="store-npwp-nik" className="text-xs font-bold">
                       {storeForm.legalEntityType === "PERORANGAN" ? "NIK KTP Pemilik (16 Digit)" : "NPWP Badan Usaha (15/16 Digit)"}
                     </Label>
                     <Input
+                      id="store-npwp-nik"
                       placeholder={storeForm.legalEntityType === "PERORANGAN" ? "NIK KTP Pemilik Usaha" : "NPWP Terdaftar"}
                       value={storeForm.legalEntityType === "PERORANGAN" ? storeForm.ownerNik : storeForm.npwp}
                       onChange={(e) => {
@@ -474,8 +560,9 @@ export default function SettingsPage() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Nama Toko</Label>
+                  <Label htmlFor="store-name">Nama Toko</Label>
                   <Input
+                    id="store-name"
                     value={storeForm.name}
                     onChange={(e) =>
                       setStoreForm({ ...storeForm, name: e.target.value })
@@ -483,8 +570,9 @@ export default function SettingsPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Telepon</Label>
+                  <Label htmlFor="store-phone">Telepon</Label>
                   <Input
+                    id="store-phone"
                     value={storeForm.phone}
                     onChange={(e) =>
                       setStoreForm({ ...storeForm, phone: e.target.value })
@@ -493,8 +581,9 @@ export default function SettingsPage() {
                 </div>
               </div>
               <div className="space-y-2">
-                <Label>Alamat</Label>
+                <Label htmlFor="store-address">Alamat</Label>
                 <Input
+                  id="store-address"
                   value={storeForm.address}
                   onChange={(e) =>
                     setStoreForm({ ...storeForm, address: e.target.value })
@@ -503,40 +592,57 @@ export default function SettingsPage() {
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Tipe Pajak Usaha</Label>
+                  <Label htmlFor="store-tax-type">Tipe Pajak Usaha</Label>
                   <select
+                    id="store-tax-type"
                     value={storeForm.taxType}
-                    onChange={(e: any) =>
-                      setStoreForm({ ...storeForm, taxType: e.target.value })
-                    }
+                    onChange={(e: any) => {
+                      const nextType = e.target.value as string;
+                      setStoreForm({
+                        ...storeForm,
+                        taxType: nextType,
+                        taxRate: STORE_TAX_DEFAULT_RATE[nextType] ?? storeForm.taxRate,
+                      });
+                    }}
                     className="w-full h-10 px-3 rounded-lg neo-border bg-card text-xs font-bold"
                   >
-                    <option value="PB1_10">PB1 - Pajak Restoran / Kuliner (10%)</option>
-                    <option value="PPN_11">PPN - Pajak Pertambahan Nilai (11%)</option>
-                    <option value="PPN_12">PPN - Tarif 12%</option>
-                    <option value="NONE">Tanpa Pajak / Non-PKP (0%)</option>
+                    <option value="NONE">Nonaktif — Tanpa Pungutan Pajak Transaksi (0%)</option>
+                    <option value="PB1_10">PBJT Makanan & Minuman — UU HKPD 1/2022 (maks. 10%)</option>
+                    <option value="PPN_11" disabled={storeForm.taxStatus === "NON_PKP"}>
+                      PPN Non-Mewah — Tarif Efektif 11% (PMK 131/2024: 12% × DPP 11/12){storeForm.taxStatus === "NON_PKP" ? " (Khusus PKP)" : ""}
+                    </option>
+                    <option value="PPN_12" disabled={storeForm.taxStatus === "NON_PKP"}>
+                      PPN Barang Mewah 12% Penuh (PMK 131/2024){storeForm.taxStatus === "NON_PKP" ? " (Khusus PKP)" : ""}
+                    </option>
+                    <option value="CUSTOM">Tarif Pajak Kustom</option>
                   </select>
+                  <p className="text-[11px] text-muted-foreground">
+                    Menonaktifkan pajak adalah pengaturan operasional kasir, bukan pembebasan kewajiban hukum.
+                    Makanan/minuman restoran merupakan objek PBJT daerah (bukan PPN).
+                  </p>
                 </div>
                 <div className="space-y-2">
-                  <Label>Metode Alokasi Persediaan & Biaya (HPP)</Label>
+                  <Label htmlFor="store-costing-method">Metode Alokasi Stok & Penilaian HPP</Label>
                   <select
+                    id="store-costing-method"
                     value={storeForm.costingMethod}
                     onChange={(e: any) =>
                       setStoreForm({ ...storeForm, costingMethod: e.target.value })
                     }
                     className="w-full h-10 px-3 rounded-lg neo-border bg-card text-xs font-bold"
                   >
-                    <option value="FIFO">FIFO (First-In First-Out) - Standar Ritel & Akuntansi</option>
-                    <option value="FEFO">FEFO (First-Expired First-Out) - Khusus Makanan/Perishable</option>
-                    <option value="AVERAGE">AVERAGE (Moving Average) - Sembako & Toko Kelontong</option>
+                    <option value="FIFO">FIFO (Masuk Pertama, Keluar Pertama) — Standar Ritel</option>
+                    <option value="FEFO">FEFO (Kedaluwarsa Terdekat Keluar Duluan) — Apotek & Bahan Pangan</option>
+                    <option value="AVERAGE">Rata-rata Tertimbang (Weighted Average) — HPP Rata-rata</option>
                   </select>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Tarif Pajak Efektif (%)</Label>
+                  <Label htmlFor="store-tax-rate">Tarif Pajak Efektif (%)</Label>
                   <Input
+                    id="store-tax-rate"
                     type="number"
                     min="0"
                     max="100"
@@ -554,8 +660,9 @@ export default function SettingsPage() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
-                  <Label>Biaya Layanan / Service Charge (%)</Label>
+                  <Label htmlFor="store-service-rate">Biaya Layanan / Service Charge (%)</Label>
                   <Input
+                    id="store-service-rate"
                     type="number"
                     min="0"
                     max="20"
@@ -570,8 +677,9 @@ export default function SettingsPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Batas Diskon Kasir (%)</Label>
+                  <Label htmlFor="store-discount-cap">Batas Diskon Kasir (%)</Label>
                   <Input
+                    id="store-discount-cap"
                     type="number"
                     min="0"
                     max="100"
@@ -616,10 +724,64 @@ export default function SettingsPage() {
                       }
                       className="size-4 rounded"
                     />
-                    Harga Jual Sudah Termasuk Pajak (Inklusif DPP)
+                    Harga Jual Sudah Termasuk Pajak (Tax-Inclusive)
                   </label>
                 </div>
               </div>
+
+              {/* Simulasi Pratinjau Perhitungan Transaksi */}
+              {(() => {
+                const sampleSubtotal = 100_000;
+                const srvRate = Number(storeForm.serviceChargeRate) || 0;
+                const txRate = storeForm.taxType === "NONE" ? 0 : Number(storeForm.taxRate) || 0;
+                const srv = Math.round((sampleSubtotal * srvRate) / 100);
+                const dpp = sampleSubtotal + srv;
+                const tax =
+                  txRate > 0
+                    ? Math.round(
+                        storeForm.taxInclusive
+                          ? (dpp * txRate) / (100 + txRate)
+                          : (dpp * txRate) / 100
+                      )
+                    : 0;
+                const preRound = storeForm.taxInclusive ? dpp : dpp + tax;
+                const total = storeForm.enableRounding
+                  ? Math.round(preRound / 100) * 100
+                  : preRound;
+                const rounding = total - preRound;
+                return (
+                  <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-2 text-xs">
+                    <p className="font-bold text-foreground">
+                      Simulasi Struk Kasir (Contoh Belanja Rp 100.000)
+                    </p>
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 tabular-nums">
+                      <div>
+                        <span className="text-muted-foreground block">Subtotal</span>
+                        <span className="font-semibold">Rp {sampleSubtotal.toLocaleString("id-ID")}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block">Biaya Layanan ({srvRate}%)</span>
+                        <span className="font-semibold">Rp {srv.toLocaleString("id-ID")}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block">
+                          Pajak ({txRate}%{storeForm.taxInclusive ? " inklusif" : ""})
+                        </span>
+                        <span className="font-semibold">Rp {tax.toLocaleString("id-ID")}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block">Pembulatan</span>
+                        <span className="font-semibold">Rp {rounding.toLocaleString("id-ID")}</span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground block">Total Tagihan</span>
+                        <span className="font-bold text-primary">Rp {total.toLocaleString("id-ID")}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+
               <Button onClick={handleSaveStore} disabled={savingStore}>
                 {savingStore ? (
                   <>
@@ -636,6 +798,73 @@ export default function SettingsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* ═══ Modular Business Capabilities ═══ */}
+      {capabilities && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Sliders className="w-5 h-5" /> Fitur &amp; Modul Usaha (Konfigurasi Modular)
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Aktifkan hanya fitur yang dibutuhkan usaha Anda agar tampilan kasir &amp; navigasi tetap sederhana.
+              Menonaktifkan fitur tidak menghapus data historis.
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {CAPABILITY_DEFINITIONS.filter((c) => c.configurableByOwner).map((cap) => {
+                const lockedByPlan = Boolean(
+                  cap.planFlag && planLimits && planLimits[cap.planFlag] === false
+                );
+                const enabled = capabilities[cap.key];
+                return (
+                  <label
+                    key={cap.key}
+                    className={`flex items-start gap-3 rounded-xl border border-border p-3.5 transition-colors ${
+                      lockedByPlan
+                        ? "bg-muted/40 opacity-70 cursor-not-allowed"
+                        : "bg-card hover:bg-muted/30 cursor-pointer"
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={enabled}
+                      disabled={lockedByPlan}
+                      onChange={(e) => handleToggleCapability(cap.key, e.target.checked)}
+                      className="mt-0.5 size-4 rounded border-border accent-primary"
+                    />
+                    <div className="flex-1 min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-foreground">{cap.label}</span>
+                        {lockedByPlan && (
+                          <Badge variant="muted" className="text-[10px] gap-1">
+                            <Lock className="size-2.5" /> Perlu Upgrade Paket
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        {cap.description}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+            <Button onClick={handleSaveCapabilities} disabled={savingCapabilities}>
+              {savingCapabilities ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin mr-1" /> Menyimpan Fitur...
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4 mr-1" /> Simpan Pengaturan Fitur
+                </>
+              )}
+            </Button>
+          </CardContent>
+        </Card>
+      )}
 
       {/* ═══ User Management ═══ */}
       <Card>
@@ -656,6 +885,7 @@ export default function SettingsPage() {
                 <tr>
                   <th className="text-left p-3">Nama</th>
                   <th className="text-left p-3">Email</th>
+                  <th className="text-left p-3">Cabang</th>
                   <th className="text-center p-3">Peran (Role)</th>
                   <th className="text-center p-3">Status</th>
                   <th className="text-center p-3">Aksi</th>
@@ -671,6 +901,9 @@ export default function SettingsPage() {
                       <td className="p-3">
                         <Skeleton className="h-4 w-36" />
                       </td>
+                      <td className="p-3">
+                        <Skeleton className="h-4 w-24" />
+                      </td>
                       <td className="p-3 text-center">
                         <Skeleton className="h-5 w-16 mx-auto rounded-md" />
                       </td>
@@ -684,7 +917,7 @@ export default function SettingsPage() {
                   ))
                 ) : users.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="p-8 text-center text-text-muted">
+                    <td colSpan={6} className="p-8 text-center text-text-muted">
                       Belum ada pengguna
                     </td>
                   </tr>
@@ -696,6 +929,11 @@ export default function SettingsPage() {
                     >
                       <td className="p-3 font-bold">{user.name}</td>
                       <td className="p-3">{user.email}</td>
+                      <td className="p-3 text-xs text-muted-foreground">
+                        {user.outlet?.name ||
+                          outlets.find((o) => o.id === user.outletId)?.name ||
+                          "Semua Cabang / Pusat"}
+                      </td>
                       <td className="p-3 text-center">
                         <Badge
                           variant={
@@ -717,7 +955,9 @@ export default function SettingsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="w-8 h-8"
+                            aria-label={`Ubah pengguna ${user.name}`}
+                            title={`Ubah ${user.name}`}
+                            className="h-9 w-9"
                             onClick={() => openEditUser(user)}
                           >
                             <Edit className="w-4 h-4" />
@@ -731,7 +971,7 @@ export default function SettingsPage() {
                             } pengguna ${user.name}`}
                             onClick={() => handleToggleUserStatus(user)}
                             disabled={togglingUserId === user.id}
-                            className={`relative inline-flex h-8 w-16 items-center rounded-full border border-slate-300 transition-all ${
+                            className={`relative inline-flex h-9 w-16 items-center rounded-full border border-slate-300 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
                               user.isActive
                                 ? "bg-accent-success"
                                 : "bg-accent-danger"
@@ -742,8 +982,8 @@ export default function SettingsPage() {
                             }`}
                           >
                             <span
-                              className={`absolute top-1 flex h-5 w-5 items-center justify-center rounded-full bg-white shadow-sm transition-all ${
-                                user.isActive ? "left-9" : "left-1"
+                              className={`flex h-6 w-6 items-center justify-center rounded-full bg-white shadow-sm transition-all ${
+                                user.isActive ? "translate-x-8.5" : "translate-x-1"
                               }`}
                             >
                               {togglingUserId === user.id ? (
@@ -857,6 +1097,25 @@ export default function SettingsPage() {
                     ]}
                   />
                 </div>
+                {outlets.length > 0 && (
+                  <div className="space-y-2">
+                    <Label>Penugasan Cabang (Outlet)</Label>
+                    <select
+                      value={userForm.outletId}
+                      onChange={(e) =>
+                        setUserForm({ ...userForm, outletId: e.target.value })
+                      }
+                      className="w-full h-10 px-3 rounded-lg neo-border bg-card text-xs font-medium"
+                    >
+                      <option value="">Cabang Utama / Semua Cabang</option>
+                      {outlets.map((o) => (
+                        <option key={o.id} value={o.id}>
+                          {o.name} ({o.code})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
                 {(userForm.role === "ADMIN" ||
                   userForm.role === "MANAGER") && (
                   <div className="space-y-2">

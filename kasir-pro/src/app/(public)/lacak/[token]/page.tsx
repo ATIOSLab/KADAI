@@ -19,6 +19,7 @@ import {
   Phone,
 } from "lucide-react";
 import { KadaiLockup } from "@/components/shared/kadai-logo";
+import { apiFetch, ApiError } from "@/lib/api";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -103,14 +104,10 @@ export default function LaundryTrackingPage({
       try {
         setLoading(true);
         setError(null);
-        const res = await fetch(`/api/laundry/track?token=${token}`);
-        const json = await res.json();
-        if (!res.ok) {
-          throw new Error(json.error || "Gagal memuat status pelacakan");
-        }
+        const json = await apiFetch<{ data: any }>(`/api/laundry/track?token=${token}`);
         setData(json.data);
-      } catch (err: any) {
-        setError(err?.message || "Nomor resi tidak ditemukan");
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Nomor resi tidak ditemukan");
       } finally {
         setLoading(false);
       }

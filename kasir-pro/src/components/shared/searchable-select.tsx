@@ -65,9 +65,18 @@ export function SearchableSelect({
     });
   }, [options, query]);
 
+  // Reset `query` dijalankan di event handler (bukan di dalam useEffect) untuk
+  // menghindari cascading render. Perilaku tetap sama: setiap kali panel dibuka,
+  // kata kunci pencarian selalu kosong karena direset saat panel ditutup.
+  const handleOpenChange = (nextOpen: boolean) => {
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setQuery("");
+    }
+  };
+
   useEffect(() => {
     if (!open) {
-      setQuery("");
       return;
     }
 
@@ -79,7 +88,7 @@ export function SearchableSelect({
   }, [open]);
 
   return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Root open={open} onOpenChange={handleOpenChange}>
       <Popover.Trigger asChild>
         <button
           type="button"
@@ -141,7 +150,7 @@ export function SearchableSelect({
                     )}
                     onClick={() => {
                       onValueChange(option.value);
-                      setOpen(false);
+                      handleOpenChange(false);
                     }}
                   >
                     <div className="min-w-0">

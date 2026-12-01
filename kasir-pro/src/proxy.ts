@@ -72,11 +72,17 @@ const publicApis = [
   "/api/auth/demo-login",
   "/api/order",
   "/api/laundry/track",
-  "/api/demo-requests",
   "/api/referrals/register",
   "/api/health",
   "/api/public/plans",
   ...serverToServerApis,
+];
+// Endpoint publik yang HANYA mengizinkan metode tertentu tanpa sesi;
+// metode lain (mis. GET /api/demo-requests, PATCH /api/demo-requests/[id])
+// WAJIB melewati revalidasi sesi DB di proxy agar sesi SUPER_ADMIN yang
+// dinonaktifkan tidak bisa tetap membaca PII prospek.
+const methodScopedPublicApis: { path: string; method: string }[] = [
+  { path: "/api/demo-requests", method: "POST" },
 ];
 const matches = (path: string, base: string) => path === base || path.startsWith(`${base}/`);
 
@@ -137,8 +143,13 @@ export async function proxy(request: NextRequest) {
       !isCsrfSafe(request.method, request.headers.get("origin"), request.headers.get("host"))) {
     return secure(attachRef(NextResponse.json({ error: "CSRF validation failed" }, { status: 403 })));
   }
+  const isMethodScopedPublicApi =
+    isApi &&
+    methodScopedPublicApis.some(
+      (rule) => pathname === rule.path && request.method.toUpperCase() === rule.method
+    );
   if ((!isApi && publicPages.some(p => pathname === p || (p !== "/" && matches(pathname, p)))) ||
-      (isApi && publicApis.some(p => matches(pathname, p)))) {
+      (isApi && (publicApis.some(p => matches(pathname, p)) || isMethodScopedPublicApi))) {
     return secure(attachRef(passThrough()));
   }
   // Never bypass authentication merely because a path contains a dot.
@@ -159,13 +170,44 @@ export async function proxy(request: NextRequest) {
         isActive: true,
         role: true,
         updatedAt: true,
-        store: { select: { businessType: true } },
+        store: {
+          select: {
+            businessType: true,
+            isDemo: true,
+            subscriptions: {
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: { status: true },
+            },
+          },
+        },
       },
     });
     if (!current?.isActive || current.role !== user.role || current.updatedAt.toISOString() !== user.version) {
       const denied = isApi ? NextResponse.json({ error: "Session expired" }, { status: 401 }) :
         NextResponse.redirect(new URL("/login", request.url));
       denied.cookies.delete("session");
+      return secure(denied);
+    }
+    // Penegakan status langganan SaaS: tenant non-demo yang langganan terakhirnya
+    // CANCELLED atau EXPIRED tidak boleh lagi mengoperasikan POS/API tenant.
+    const latestSubStatus = current.store?.subscriptions?.[0]?.status;
+    if (
+      current.role !== "SUPER_ADMIN" &&
+      current.store &&
+      !current.store.isDemo &&
+      (latestSubStatus === "CANCELLED" || latestSubStatus === "EXPIRED")
+    ) {
+      const denied = isApi
+        ? NextResponse.json(
+            {
+              success: false,
+              error: "Langganan toko Anda telah berakhir atau ditangguhkan. Hubungi administrator KADAI.",
+              code: "SUBSCRIPTION_INACTIVE",
+            },
+            { status: 403 }
+          )
+        : NextResponse.redirect(new URL("/login?error=subscription_inactive", request.url));
       return secure(denied);
     }
     businessType = current.store?.businessType ?? null;

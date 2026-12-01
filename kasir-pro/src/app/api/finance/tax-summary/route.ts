@@ -6,6 +6,7 @@ import { getServerSessionUser } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import { FINANCE_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { describeEffectiveTaxProfile } from "@/lib/tax-labels";
+import { calculateGrossProfit, calculateNetRevenue } from "@/lib/pricing-rates";
 
 export async function GET(req: NextRequest) {
   try {
@@ -26,9 +27,16 @@ export async function GET(req: NextRequest) {
     // Zona waktu toko: tahun buku & bulan penjualan tidak boleh mengikuti jam
     // server (UTC) - penjualan 01:00 WIB tanggal 1 akan jatuh ke bulan sebelumnya.
     const timezone = await resolveBusinessTimezone();
-    const year =
-      Number(searchParams.get("year")) ||
-      Number(formatInTimeZone(new Date(), timezone, "yyyy"));
+    const rawYear = searchParams.get("year");
+    const year = rawYear
+      ? Number(rawYear)
+      : Number(formatInTimeZone(new Date(), timezone, "yyyy"));
+    if (!Number.isSafeInteger(year) || year < 2000 || year > 2100) {
+      return NextResponse.json(
+        { error: "Tahun pajak tidak valid (2000–2100)" },
+        { status: 400 }
+      );
+    }
     const outletId = searchParams.get("outletId");
 
     const startOfYear = fromZonedTime(`${year}-01-01T00:00:00.000`, timezone);
@@ -36,11 +44,11 @@ export async function GET(req: NextRequest) {
       fromZonedTime(`${year + 1}-01-01T00:00:00.000`, timezone).getTime() - 1
     );
 
-    // Fetch all sales for this year
+    // Fetch all sales for this year (termasuk tenant tanpa cabang yang hanya punya storeId)
     const sales = await prisma.sale.findMany({
       where: {
         isVoided: false,
-        outlet: { storeId: scope.storeId },
+        OR: [{ storeId: scope.storeId }, { outlet: { storeId: scope.storeId } }],
         ...(outletId && outletId !== "ALL" ? { outletId } : {}),
         createdAt: { gte: startOfYear, lte: endOfYear },
       },
@@ -97,41 +105,59 @@ export async function GET(req: NextRequest) {
     });
 
     let cumulativeGrossRevenue = 0;
-    const PTKP_THRESHOLD = 500_000_000; // Rp 500 Juta batas bebas pajak WP OP
+    const WP_OP_EXEMPTION_THRESHOLD = 500_000_000; // Rp 500 Juta khusus WP Orang Pribadi (PP 55/2022 Pasal 60)
+    const legalEntityType = store?.legalEntityType ?? "PERORANGAN";
+    const ptkpEligible = legalEntityType === "PERORANGAN";
+    // PP 20/2026 (revisi PP 55/2022): PPh Final 0,5% difokuskan ke WP Orang Pribadi,
+    // PT Perorangan, dan Koperasi; CV/Firma/PT umum memerlukan verifikasi ahli pajak.
+    const pphFinalAutoEligible =
+      legalEntityType === "PERORANGAN" ||
+      legalEntityType === "PT_PERORANGAN" ||
+      legalEntityType === "KOPERASI";
+    const pphSchemeNote = ptkpEligible
+      ? "Estimasi indikatif WP Orang Pribadi: bagian omzet sampai Rp500 juta/tahun tidak dikenai PPh Final 0,5% (PP 55/2022 & PP 20/2026). Hanya berdasarkan data POS KADAI."
+      : pphFinalAutoEligible
+        ? `Estimasi indikatif badan usaha (${legalEntityType}): tidak memperoleh pembebasan omzet Rp500 juta (tarif 0,5% dihitung sejak rupiah pertama bila memenuhi syarat omzet ≤ Rp4,8M & masa berlaku).`
+        : `Badan usaha (${legalEntityType}) tidak memperoleh pembebasan Rp500 juta dan kelayakan PPh Final 0,5% dapat dibatasi (PP 20/2026). Gunakan angka ini sebatas simulasi dan verifikasi dengan konsultan pajak/KPP.`;
 
     for (const sale of sales) {
       const monthIdx = Number(formatInTimeZone(sale.createdAt, timezone, "M")) - 1;
-      const gross = Number(sale.subtotal);
       const srv = Number(sale.serviceCharge);
       const tax = Number(sale.taxAmount);
       const hpp = Number(sale.totalCost);
-      // Laba kotor = total dibayar - PB1 - HPP. Diturunkan, bukan dibaca dari
-      // kolom tersimpan, supaya pembulatan tunai dan baris lama tetap konsisten.
-      const profit = Number(sale.totalAmount) - tax - hpp;
+      // Peredaran bruto & laba kotor kanonik (KD-1/KD-2) memakai helper yang
+      // sama dengan penyimpanan, KPI, dan grafik. Mode pajak inklusif: PB1 yang
+      // terkandung di dalam harga ikut dikeluarkan dari peredaran bruto; service
+      // charge tetap termasuk karena pendapatan jasa. Pembulatan tunai sudah
+      // termuat di totalAmount (uang yang diterima).
+      const gross = Number(calculateNetRevenue(sale));
+      const profit = Number(calculateGrossProfit(sale, hpp));
 
       monthlySummary[monthIdx].transactionCount += 1;
-      // Peredaran bruto (PP 55/2022) = nilai penyerahan ke pembeli, yaitu
-      // subtotal + service charge. PB1/PPN tidak ikut karena hanya titipan
-      // negara yang lewat di kas (dasar pengenaan pajak daerah = angka ini).
-      monthlySummary[monthIdx].grossRevenue += gross + srv;
+      monthlySummary[monthIdx].grossRevenue += gross;
       monthlySummary[monthIdx].serviceCharge += srv;
       monthlySummary[monthIdx].taxCollected += tax;
       monthlySummary[monthIdx].totalHPP += hpp;
       monthlySummary[monthIdx].grossProfit += profit;
     }
 
-    // Calculate PPh Final 0.5% considering cumulative threshold
+    // Hitung estimasi indikatif PPh Final 0,5% sesuai bentuk badan usaha:
+    // - PERORANGAN (WP OP): pembebasan Rp500 juta/tahun kumulatif.
+    // - Badan Usaha (PT/CV/Koperasi/PT Perorangan/dll): TANPA pembebasan Rp500 juta.
     for (const m of monthlySummary) {
       cumulativeGrossRevenue += m.grossRevenue;
-      // PP 55/2022: Omzet di atas 500jt dikenakan PPh Final 0.5%
-      if (cumulativeGrossRevenue > PTKP_THRESHOLD) {
-        const taxableAmount = Math.min(
-          m.grossRevenue,
-          cumulativeGrossRevenue - PTKP_THRESHOLD
-        );
-        m.pphFinal = Math.round(taxableAmount * 0.005);
+      if (ptkpEligible) {
+        if (cumulativeGrossRevenue > WP_OP_EXEMPTION_THRESHOLD) {
+          const taxableAmount = Math.min(
+            m.grossRevenue,
+            cumulativeGrossRevenue - WP_OP_EXEMPTION_THRESHOLD
+          );
+          m.pphFinal = Math.round(taxableAmount * 0.005);
+        } else {
+          m.pphFinal = 0;
+        }
       } else {
-        m.pphFinal = 0;
+        m.pphFinal = Math.round(m.grossRevenue * 0.005);
       }
     }
 
@@ -163,6 +189,12 @@ export async function GET(req: NextRequest) {
         taxRate: taxProfile.rate,
         taxLabel: taxProfile.label,
         taxProfileMixed: taxProfile.mixed,
+        taxStatus: store?.taxStatus ?? "NON_PKP",
+        legalEntityType,
+        ptkpEligible,
+        pphFinalAutoEligible,
+        pphSchemeNote,
+        isEstimateOnly: true,
       },
       summary: monthlySummary,
       totals,

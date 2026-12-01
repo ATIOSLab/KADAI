@@ -1,20 +1,25 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Users,
   Plus,
-  Search,
   Edit2,
   UserMinus,
   UserCheck,
 } from "lucide-react";
+import { PageHeader } from "@/components/shared/page-header";
+import { DataTable, type DataTableColumn } from "@/components/shared/data-table";
+import { TableToolbar } from "@/components/shared/table-toolbar";
+import { paginateItems } from "@/lib/pagination";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -31,7 +36,9 @@ import {
 } from "@/components/ui/select";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/shared/confirm-dialog";
+import { useSessionUser } from "@/hooks/use-session-user";
 import { formatCurrency } from "@/lib/utils";
+import { apiFetch, ApiError } from "@/lib/api";
 
 interface CustomerItem {
   id: string;
@@ -49,10 +56,17 @@ interface CustomerItem {
 }
 
 export default function CustomersPage() {
+  const { user: currentUser } = useSessionUser();
+  const canManageStatus =
+    currentUser?.role === "ADMIN" || currentUser?.role === "MANAGER";
+  const loyaltyEnabled = Boolean(currentUser?.capabilities?.customerLoyalty);
   const [customers, setCustomers] = useState<CustomerItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [tierFilter, setTierFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingCustomer, setEditingCustomer] = useState<CustomerItem | null>(null);
 
@@ -66,29 +80,29 @@ export default function CustomersPage() {
     notes: "",
   });
 
-  const fetchCustomers = async () => {
+  const fetchCustomers = useCallback(async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       // includeInactive=1: pelanggan nonaktif tetap tampil agar bisa diaktifkan lagi.
       let url = `/api/customers?search=${encodeURIComponent(search)}&includeInactive=1`;
       if (tierFilter !== "ALL") {
         url += `&tier=${tierFilter}`;
       }
-      const res = await fetch(url);
-      const data = await res.json();
-      if (res.ok) {
-        setCustomers(data.data || []);
-      }
-    } catch {
-      toast.error("Gagal memuat data pelanggan");
+      const data = await apiFetch<{ data: any[] }>(url);
+      setCustomers(data.data || []);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Gagal memuat data pelanggan";
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
-  };
+  }, [search, tierFilter]);
 
   useEffect(() => {
     fetchCustomers();
-  }, [search, tierFilter]);
+  }, [fetchCustomers]);
 
   const handleOpenAdd = () => {
     setEditingCustomer(null);
@@ -112,20 +126,14 @@ export default function CustomersPage() {
    */
   const handleActivate = async (cust: CustomerItem) => {
     try {
-      const res = await fetch("/api/customers", {
+      const data = await apiFetch<{ message?: string }>("/api/customers", {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: cust.id, isActive: true }),
+        body: { id: cust.id, isActive: true },
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data.error || "Gagal mengaktifkan pelanggan");
-        return;
-      }
       toast.success(data.message || "Pelanggan diaktifkan kembali");
       fetchCustomers();
-    } catch {
-      toast.error("Gagal mengaktifkan pelanggan");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Gagal mengaktifkan pelanggan");
     }
   };
 
@@ -137,16 +145,14 @@ export default function CustomersPage() {
     if (!setuju) return;
 
     try {
-      const res = await fetch(`/api/customers?id=${encodeURIComponent(cust.id)}`, { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data.error || "Gagal menonaktifkan pelanggan");
-        return;
-      }
+      const data = await apiFetch<{ message?: string }>(
+        `/api/customers?id=${encodeURIComponent(cust.id)}`,
+        { method: "DELETE" }
+      );
       toast.success(data.message || "Pelanggan dinonaktifkan");
       fetchCustomers();
-    } catch {
-      toast.error("Gagal menonaktifkan pelanggan");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Gagal menonaktifkan pelanggan");
     }
   };
 
@@ -177,188 +183,254 @@ export default function CustomersPage() {
         ? { id: editingCustomer.id, ...formData }
         : formData;
 
-      const res = await fetch(url, {
-        method,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Gagal menyimpan pelanggan");
+      await apiFetch(url, { method, body });
 
       toast.success(editingCustomer ? "Data pelanggan diperbarui" : "Pelanggan baru terdaftar");
       setIsDialogOpen(false);
       fetchCustomers();
-    } catch (err: any) {
-      toast.error(err.message);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Gagal menyimpan pelanggan");
     }
   };
 
   const getTierBadge = (tier: string) => {
     switch (tier) {
       case "PLATINUM":
-        return <Badge className="bg-slate-900 text-white font-bold">PLATINUM</Badge>;
+        return <Badge className={`${statusColorClasses("slateDeep")} font-bold`}>PLATINUM</Badge>;
       case "GOLD":
-        return <Badge className="bg-amber-100 text-amber-900 border-amber-300 font-bold">GOLD</Badge>;
+        return <Badge className={`${statusColorClasses("warningStrong")} font-bold`}>GOLD</Badge>;
       case "SILVER":
-        return <Badge className="bg-slate-200 text-slate-800 font-bold">SILVER</Badge>;
+        return <Badge className={`${statusColorClasses("slateLight")} font-bold`}>SILVER</Badge>;
       default:
         return <Badge variant="outline" className="font-bold">BRONZE</Badge>;
     }
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-7xl mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-slate-900 flex items-center gap-2">
-            <Users className="size-6 text-primary" />
-            Direktori Pelanggan & Loyalitas
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Kelola data member, histori akumulasi transaksi, poin loyalitas, dan program retensi pelanggan.
-          </p>
-        </div>
-
+    <div className="space-y-6">
+      <PageHeader
+        eyebrow="Pelanggan"
+        title="Direktori Pelanggan & Loyalitas"
+        description={
+          loyaltyEnabled
+            ? "Kelola data pelanggan, riwayat belanja, level keanggotaan, dan poin loyalitas."
+            : "Kelola data pelanggan dan riwayat transaksi. Program poin & tier dapat diaktifkan opsional di Pengaturan."
+        }
+        icon={Users}
+      >
         <Button onClick={handleOpenAdd} className="shadow-sm">
           <Plus className="size-4 mr-2" /> Daftarkan Pelanggan
         </Button>
-      </div>
+      </PageHeader>
 
-      {/* Filter Bar */}
-      <div className="flex flex-col sm:flex-row items-center gap-3">
-        <div className="relative flex-1 w-full sm:max-w-sm">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
-          <Input
-            placeholder="Cari nama, no. HP, atau email..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 bg-card"
-          />
-        </div>
+      {/* Filter & Table */}
+      <Card>
+        <CardContent className="p-4 sm:p-5 space-y-4">
+          <TableToolbar
+            searchValue={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Cari nama, no. HP, atau email..."
+            activeFilterCount={loyaltyEnabled && tierFilter !== "ALL" ? 1 : 0}
+            onResetFilters={() => {
+              setSearch("");
+              setTierFilter("ALL");
+              setPage(1);
+            }}
+          >
+            {loyaltyEnabled && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs font-semibold text-muted-foreground mr-1">Tier:</span>
+                {["ALL", "BRONZE", "SILVER", "GOLD", "PLATINUM"].map((tier) => (
+                  <Button
+                    key={tier}
+                    type="button"
+                    variant={tierFilter === tier ? "default" : "outline"}
+                    size="sm"
+                    className="text-xs min-h-9"
+                    onClick={() => {
+                      setTierFilter(tier);
+                      setPage(1);
+                    }}
+                  >
+                    {tier === "ALL" ? "Semua" : tier}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </TableToolbar>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
-          <span className="text-xs font-semibold text-muted-foreground">Tier:</span>
-          {["ALL", "BRONZE", "SILVER", "GOLD", "PLATINUM"].map((tier) => (
-            <Button
-              key={tier}
-              variant={tierFilter === tier ? "default" : "outline"}
-              size="sm"
-              className="text-xs h-8"
-              onClick={() => setTierFilter(tier)}
-            >
-              {tier}
-            </Button>
-          ))}
-        </div>
-      </div>
-
-      {/* Table / List */}
-      <Card className="border border-border bg-card overflow-hidden">
-        <div className="neo-table overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-border text-slate-600 font-bold uppercase tracking-wider">
-              <tr>
-                <th className="py-3 px-4">Nama Pelanggan</th>
-                <th className="py-3 px-4">Kontak (HP/Email)</th>
-                <th className="py-3 px-4 text-center">Tier Member</th>
-                <th className="py-3 px-4 text-right">Poin Loyalitas</th>
-                <th className="py-3 px-4 text-right">Total Belanja</th>
-                <th className="py-3 px-4 text-center">Kunjungan</th>
-                <th className="py-3 px-4 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {loading ? (
-                Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>
-                    <td className="py-3.5 px-4"><Skeleton className="h-4 w-32" /></td>
-                    <td className="py-3.5 px-4"><Skeleton className="h-4 w-28" /></td>
-                    <td className="py-3.5 px-4 text-center"><Skeleton className="h-5 w-16 mx-auto rounded-md" /></td>
-                    <td className="py-3.5 px-4 text-right"><Skeleton className="h-4 w-12 ml-auto" /></td>
-                    <td className="py-3.5 px-4 text-right"><Skeleton className="h-4 w-20 ml-auto" /></td>
-                    <td className="py-3.5 px-4 text-center"><Skeleton className="h-4 w-8 mx-auto" /></td>
-                    <td className="py-3.5 px-4 text-right"><Skeleton className="h-7 w-8 ml-auto rounded" /></td>
-                  </tr>
-                ))
-              ) : customers.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-8 text-center text-muted-foreground">
-                    Tidak ada pelanggan yang ditemukan.
-                  </td>
-                </tr>
-              ) : (
-                customers.map((cust) => (
-                  <tr key={cust.id} className="hover:bg-slate-50/50 transition-colors">
-                    <td className="py-3 px-4 font-bold text-slate-900">
-                      <div>{cust.name}</div>
-                      {cust.notes && (
-                        <div className="text-[11px] text-muted-foreground font-normal mt-0.5">
-                          {cust.notes}
+          {(() => {
+            const paged = paginateItems(customers, page, pageSize);
+            const columns: DataTableColumn<CustomerItem>[] = [
+              {
+                id: "name",
+                header: "Nama Pelanggan",
+                sortable: true,
+                sortValue: (c) => c.name,
+                cell: (cust) => (
+                  <div>
+                    <div className="font-semibold text-foreground">{cust.name}</div>
+                    {cust.notes && (
+                      <div className="text-[11px] text-muted-foreground font-normal mt-0.5 line-clamp-1">
+                        {cust.notes}
+                      </div>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                id: "contact",
+                header: "Kontak (HP/Email)",
+                cell: (cust) => (
+                  <div className="text-muted-foreground text-xs">
+                    <div className="text-foreground font-medium">{cust.phone || "-"}</div>
+                    {cust.email && <div className="text-[11px]">{cust.email}</div>}
+                  </div>
+                ),
+              },
+              ...(loyaltyEnabled
+                ? ([
+                    {
+                      id: "memberTier",
+                      header: "Tier Member",
+                      align: "center",
+                      sortable: true,
+                      sortValue: (c: CustomerItem) => c.memberTier,
+                      cell: (cust: CustomerItem) => (
+                        <div className="flex flex-col items-center gap-1">
+                          {getTierBadge(cust.memberTier)}
+                          {!cust.isActive && (
+                            <Badge variant="secondary" className="text-[10px]">
+                              Nonaktif
+                            </Badge>
+                          )}
                         </div>
-                      )}
-                    </td>
-                    <td className="py-3 px-4 text-slate-600">
-                      <div>{cust.phone || "-"}</div>
-                      {cust.email && <div className="text-[11px] text-muted-foreground">{cust.email}</div>}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <div className="flex flex-col items-center gap-1">
-                        {getTierBadge(cust.memberTier)}
-                        {!cust.isActive && (
-                          <Badge variant="secondary" className="text-[10px]">
-                            Nonaktif
-                          </Badge>
-                        )}
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-amber-600">
-                      {cust.loyaltyPoints.toLocaleString("id-ID")} Pts
-                    </td>
-                    <td className="py-3 px-4 text-right font-mono font-bold text-slate-900 tabular-nums">
-                      {formatCurrency(Number(cust.totalSpent))}
-                    </td>
-                    <td className="py-3 px-4 text-center font-mono">
-                      {cust.visitCount}x
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <div className="flex items-center justify-end gap-1">
+                      ),
+                    },
+                    {
+                      id: "loyaltyPoints",
+                      header: "Poin Loyalitas",
+                      align: "right",
+                      sortable: true,
+                      sortValue: (c: CustomerItem) => c.loyaltyPoints,
+                      cell: (cust: CustomerItem) => (
+                        <span className="font-mono font-bold text-amber-600 tabular-nums">
+                          {cust.loyaltyPoints.toLocaleString("id-ID")} Pts
+                        </span>
+                      ),
+                    },
+                  ] as DataTableColumn<CustomerItem>[])
+                : ([
+                    {
+                      id: "status",
+                      header: "Status",
+                      align: "center",
+                      cell: (cust: CustomerItem) => (
+                        <Badge variant={cust.isActive ? "success" : "muted"}>
+                          {cust.isActive ? "Aktif" : "Nonaktif"}
+                        </Badge>
+                      ),
+                    },
+                  ] as DataTableColumn<CustomerItem>[])),
+              {
+                id: "totalSpent",
+                header: "Total Belanja",
+                align: "right",
+                sortable: true,
+                sortValue: (c) => Number(c.totalSpent),
+                cell: (cust) => (
+                  <span className="font-mono font-bold text-foreground tabular-nums">
+                    {formatCurrency(Number(cust.totalSpent))}
+                  </span>
+                ),
+              },
+              {
+                id: "visitCount",
+                header: "Kunjungan",
+                align: "center",
+                sortable: true,
+                sortValue: (c) => c.visitCount,
+                cell: (cust) => <span className="font-mono tabular-nums">{cust.visitCount}x</span>,
+              },
+              {
+                id: "actions",
+                header: "Aksi",
+                align: "right",
+                cell: (cust) => (
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="text-xs min-h-9"
+                      onClick={() => handleOpenEdit(cust)}
+                    >
+                      <Edit2 className="size-3.5" /> Ubah
+                    </Button>
+                    {canManageStatus &&
+                      (cust.isActive ? (
                         <Button
-                          variant="ghost"
+                          variant="outline"
                           size="sm"
-                          className="text-xs h-7"
-                          onClick={() => handleOpenEdit(cust)}
+                          className="text-xs min-h-9 text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                          onClick={() => handleDeactivate(cust)}
                         >
-                          <Edit2 className="size-3.5 mr-1" /> Ubah
+                          <UserMinus className="size-3.5" /> Nonaktifkan
                         </Button>
-                        {cust.isActive ? (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-xs h-7 text-rose-600 hover:text-rose-700"
-                            onClick={() => handleDeactivate(cust)}
-                          >
-                            <UserMinus className="size-3.5 mr-1" /> Nonaktifkan
-                          </Button>
-                        ) : (
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-xs h-7 text-emerald-600 hover:text-emerald-700"
-                            onClick={() => handleActivate(cust)}
-                          >
-                            <UserCheck className="size-3.5 mr-1" /> Aktifkan
-                          </Button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                      ) : (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="text-xs min-h-9 text-emerald-600 border-emerald-200 hover:bg-emerald-50 hover:text-emerald-700"
+                          onClick={() => handleActivate(cust)}
+                        >
+                          <UserCheck className="size-3.5" /> Aktifkan
+                        </Button>
+                      ))}
+                  </div>
+                ),
+              },
+            ];
+
+            return (
+              <DataTable
+                data={paged.data}
+                columns={columns}
+                rowKey={(c) => c.id}
+                loading={loading}
+                skeletonRows={5}
+                error={loadError}
+                onRetry={fetchCustomers}
+                emptyIcon={Users}
+                emptyTitle="Belum ada pelanggan"
+                emptyDescription="Tambahkan data pelanggan untuk mencatat poin loyalitas dan tempo."
+                emptyActionLabel="Tambah Pelanggan"
+                onEmptyAction={handleOpenAdd}
+                isFiltered={Boolean(search.trim()) || tierFilter !== "ALL"}
+                onResetFilters={() => {
+                  setSearch("");
+                  setTierFilter("ALL");
+                  setPage(1);
+                }}
+                minWidthClassName="min-w-[780px]"
+                pagination={{
+                  page: paged.pagination.page,
+                  pageSize: paged.pagination.limit,
+                  totalItems: paged.pagination.total,
+                  totalPages: paged.pagination.totalPages,
+                  itemLabel: "pelanggan",
+                  onPageChange: setPage,
+                  onPageSizeChange: (nextSize) => {
+                    setPageSize(nextSize);
+                    setPage(1);
+                  },
+                }}
+              />
+            );
+          })()}
+        </CardContent>
       </Card>
 
       {/* Modal Dialog */}
@@ -369,61 +441,65 @@ export default function CustomersPage() {
               {editingCustomer ? "Perbarui Profil Pelanggan" : "Daftarkan Pelanggan Baru"}
             </DialogTitle>
           </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-4 pt-2">
-            <div className="space-y-1.5">
-              <Label>Nama Lengkap *</Label>
-              <Input
-                placeholder="Contoh: Budi Santoso"
-                value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                required
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
+          <form onSubmit={handleSubmit} className="flex flex-col overflow-hidden">
+            <DialogBody className="space-y-4">
               <div className="space-y-1.5">
-                <Label>Nomor WhatsApp / HP</Label>
+                <Label>Nama Lengkap *</Label>
                 <Input
-                  placeholder="081298765432"
-                  value={formData.phone}
-                  onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  placeholder="Contoh: Budi Santoso"
+                  value={formData.name}
+                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                  required
+                />
+              </div>
+              <div className={loyaltyEnabled ? "grid grid-cols-2 gap-3" : "space-y-1.5"}>
+                <div className="space-y-1.5">
+                  <Label>Nomor WhatsApp / HP</Label>
+                  <Input
+                    placeholder="081298765432"
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                  />
+                </div>
+                {loyaltyEnabled && (
+                  <div className="space-y-1.5">
+                    <Label>Tier Keanggotaan</Label>
+                    <Select
+                      value={formData.memberTier}
+                      onValueChange={(val) => setFormData({ ...formData, memberTier: val })}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="BRONZE">BRONZE (Dasar)</SelectItem>
+                        <SelectItem value="SILVER">SILVER (Silver)</SelectItem>
+                        <SelectItem value="GOLD">GOLD (Gold VIP)</SelectItem>
+                        <SelectItem value="PLATINUM">PLATINUM (Prioritas)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                )}
+              </div>
+              <div className="space-y-1.5">
+                <Label>Alamat Email</Label>
+                <Input
+                  type="email"
+                  placeholder="budi@example.com"
+                  value={formData.email}
+                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Tier Keanggotaan</Label>
-                <Select
-                  value={formData.memberTier}
-                  onValueChange={(val) => setFormData({ ...formData, memberTier: val })}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="BRONZE">BRONZE (Dasar)</SelectItem>
-                    <SelectItem value="SILVER">SILVER (Silver)</SelectItem>
-                    <SelectItem value="GOLD">GOLD (Gold VIP)</SelectItem>
-                    <SelectItem value="PLATINUM">PLATINUM (Prioritas)</SelectItem>
-                  </SelectContent>
-                </Select>
+                <Label>Catatan Preferensi / Alamat</Label>
+                <Input
+                  placeholder="Preferensi meja atau alergi tertentu..."
+                  value={formData.notes}
+                  onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
+                />
               </div>
-            </div>
-            <div className="space-y-1.5">
-              <Label>Alamat Email</Label>
-              <Input
-                type="email"
-                placeholder="budi@example.com"
-                value={formData.email}
-                onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label>Catatan Preferensi / Alamat</Label>
-              <Input
-                placeholder="Preferensi meja atau alergi tertentu..."
-                value={formData.notes}
-                onChange={(e) => setFormData({ ...formData, notes: e.target.value })}
-              />
-            </div>
-            <DialogFooter className="pt-2">
+            </DialogBody>
+            <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
                 Batal
               </Button>

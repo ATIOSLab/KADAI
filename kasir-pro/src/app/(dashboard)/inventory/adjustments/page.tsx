@@ -125,12 +125,13 @@ export default function AdjustmentsPage() {
     fetch("/api/outlets")
       .then((res) => (res.ok ? res.json() : null))
       .then((payload) => {
-        const list = (payload?.data || []) as {
+        const list = ((payload?.data || []) as {
           id: string;
           name: string;
           code: string;
           isMain?: boolean;
-        }[];
+          isActive?: boolean;
+        }[]).filter((o) => o.isActive !== false);
         setOutlets(list);
         if (list.length > 0) {
           const main = list.find((o) => o.isMain) || list[0];
@@ -146,14 +147,19 @@ export default function AdjustmentsPage() {
       return;
     }
     const timer = setTimeout(() => {
-      apiFetch<{ data: InventoryProduct[] }>(
-        `/api/products?search=${encodeURIComponent(productSearch)}&limit=10`
-      )
+      const params = new URLSearchParams({
+        search: productSearch.trim(),
+        limit: "10",
+      });
+      if (selectedOutletId) {
+        params.set("outletId", selectedOutletId);
+      }
+      apiFetch<{ data: InventoryProduct[] }>(`/api/products?${params.toString()}`)
         .then((res) => setProducts(res.data || []))
         .catch(() => setProducts([]));
     }, 300);
     return () => clearTimeout(timer);
-  }, [productSearch]);
+  }, [productSearch, selectedOutletId]);
 
   const handleSubmit = async () => {
     if (!formData.productId) {
@@ -209,7 +215,7 @@ export default function AdjustmentsPage() {
 
   if (loading && adjustments.length === 0) {
     return (
-      <div className="max-w-5xl mx-auto space-y-6 animate-slide-up">
+      <div className="space-y-6 animate-slide-up">
         <Skeleton className="h-12 w-full" />
         <Skeleton className="h-64 w-full" />
       </div>
@@ -217,8 +223,9 @@ export default function AdjustmentsPage() {
   }
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 animate-slide-up">
+    <div className="space-y-6 animate-slide-up">
       <PageHeader
+        eyebrow="Katalog & Rantai Pasok"
         title="Penyesuaian Stok"
         description="Catat stock opname, kerusakan, kehilangan, dan kedaluwarsa"
         icon={Warehouse}

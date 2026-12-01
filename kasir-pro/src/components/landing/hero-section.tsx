@@ -7,6 +7,7 @@ import { ArrowUpRight, UtensilsCrossed, Store, Warehouse, TrendingUp, CheckCircl
 import { motion, AnimatePresence } from "motion/react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import {
   Card,
   CardHeader,
@@ -303,7 +304,7 @@ export function HeroSection({ dashboardPath }: HeroSectionProps) {
                       <KadaiLockup variant="on-light" height={26} className="h-6 w-auto" />
                       <Badge
                         variant="outline"
-                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-[11px] font-semibold border ${statusColorClasses("success")}`}
                       >
                         <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
                         <span>{current.receipt.status}</span>

@@ -6,10 +6,16 @@ import { signSession, checkRateLimit, resetRateLimit, sanitizeError, SESSION_TTL
 import { logActivity } from "@/lib/activity-logger";
 import { ZodError } from "zod";
 
+// Dummy bcrypt hash untuk mencegah timing oracle saat akun tidak ditemukan / nonaktif
+const DUMMY_BCRYPT_HASH =
+  "$2b$10$CwTycUXWue0Thq9StjUM0uJ8dP4f9H1k6kH8E5W1q/R8nP7w3l7.q";
+
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { email, password } = loginSchema.parse(body);
+    const parsed = loginSchema.parse(body);
+    const email = parsed.email.trim().toLowerCase();
+    const { password } = parsed;
 
     // A07: Rate limiting — prevent brute force attacks
     const clientIp =
@@ -40,13 +46,27 @@ export async function POST(request: NextRequest) {
 
     const user = await prisma.user.findUnique({
       where: { email },
-      include: { store: { select: { id: true, name: true } } },
+      include: {
+        store: {
+          select: {
+            id: true,
+            name: true,
+            isDemo: true,
+            subscriptions: {
+              orderBy: { createdAt: "desc" },
+              take: 1,
+              select: { status: true },
+            },
+          },
+        },
+      },
     });
 
     // A07: Always return generic error — don't reveal if email exists
     const genericError = "Email atau password salah";
 
     if (!user || !user.isActive) {
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
       return NextResponse.json({ error: genericError }, { status: 401 });
     }
 
@@ -56,6 +76,25 @@ export async function POST(request: NextRequest) {
       // A09: Log failed login attempt
       console.warn(`[SECURITY] Failed login: email=${email} ip=${clientIp}`);
       return NextResponse.json({ error: genericError }, { status: 401 });
+    }
+
+    // Penegakan langganan SaaS saat login: tenant non-demo yang ditangguhkan /
+    // kedaluwarsa tidak boleh membuat sesi baru.
+    const latestSubStatus = user.store?.subscriptions?.[0]?.status;
+    if (
+      user.role !== "SUPER_ADMIN" &&
+      user.store &&
+      !user.store.isDemo &&
+      (latestSubStatus === "CANCELLED" || latestSubStatus === "EXPIRED")
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Langganan toko Anda telah berakhir atau ditangguhkan. Hubungi administrator KADAI.",
+          code: "SUBSCRIPTION_INACTIVE",
+        },
+        { status: 403 }
+      );
     }
 
     // A07: Reset rate limit on successful login

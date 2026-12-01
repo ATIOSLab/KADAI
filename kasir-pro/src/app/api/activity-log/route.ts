@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { ActionType } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import {
   ADMIN_MANAGER_ROLES,
@@ -36,19 +37,40 @@ export async function GET(request: NextRequest) {
     const action = searchParams.get("action") || undefined;
     const startDate = searchParams.get("startDate");
     const endDate = searchParams.get("endDate");
-    const page = parseInt(searchParams.get("page") || "1");
-    const limit = parseInt(searchParams.get("limit") || "30");
+    const page = Number(searchParams.get("page") || "1");
+    const limit = Number(searchParams.get("limit") || "30");
+
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > 100000 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      return NextResponse.json({ error: "Pagination tidak valid" }, { status: 400 });
+    }
+    if (action && !Object.values(ActionType).includes(action as ActionType)) {
+      return NextResponse.json({ error: "Filter aksi tidak valid" }, { status: 400 });
+    }
+    const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+    if (
+      (startDate && (!DATE_ONLY.test(startDate) || !Number.isFinite(Date.parse(startDate)))) ||
+      (endDate && (!DATE_ONLY.test(endDate) || !Number.isFinite(Date.parse(endDate))))
+    ) {
+      return NextResponse.json({ error: "Format tanggal tidak valid (YYYY-MM-DD)" }, { status: 400 });
+    }
 
     const where = {
       ...(canViewAllLogs
         ? { user: { storeId: scope.storeId } } // isolasi tenant
         : { userId: sessionUser.id }),
       ...(userId && { userId }),
-      ...(action && { action: action as never }),
+      ...(action && { action: action as ActionType }),
       ...(startDate && endDate && {
         createdAt: {
-          gte: new Date(startDate),
-          lte: new Date(endDate + "T23:59:59.999Z"),
+          gte: new Date(`${startDate}T00:00:00.000Z`),
+          lte: new Date(`${endDate}T23:59:59.999Z`),
         },
       }),
     };

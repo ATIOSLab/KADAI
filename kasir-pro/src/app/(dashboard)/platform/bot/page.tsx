@@ -46,6 +46,7 @@ interface TelegramChatBindingData {
  */
 export default function PlatformBotSettingsPage() {
   const [loadingBot, setLoadingBot] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [savingBot, setSavingBot] = useState(false);
   const [botForm, setBotForm] = useState({
     enabled: false,
@@ -66,6 +67,7 @@ export default function PlatformBotSettingsPage() {
 
   const fetchBot = useCallback(async () => {
     setLoadingBot(true);
+    setLoadError(null);
     try {
       const res = await apiFetch<{
         data: {
@@ -92,6 +94,7 @@ export default function PlatformBotSettingsPage() {
     } catch (err) {
       const message =
         err instanceof ApiError ? err.message : "Gagal memuat pengaturan bot";
+      setLoadError(message);
       toast.error(message);
     } finally {
       setLoadingBot(false);
@@ -196,7 +199,7 @@ export default function PlatformBotSettingsPage() {
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label>Status Bot</Label>
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-4 py-3">
+                  <div className="flex items-center justify-between rounded-2xl border border-border bg-muted/50 px-4 py-3">
                     <div>
                       <p className="font-bold">
                         {botForm.enabled ? "Aktif" : "Nonaktif"}
@@ -208,6 +211,7 @@ export default function PlatformBotSettingsPage() {
                     <button
                       type="button"
                       role="switch"
+                      aria-label="Aktifkan Bot Telegram"
                       aria-checked={botForm.enabled}
                       onClick={() =>
                         setBotForm((current) => ({
@@ -231,7 +235,7 @@ export default function PlatformBotSettingsPage() {
                 </div>
                 <div className="space-y-2">
                   <Label>Summary Closing Harian</Label>
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-slate-50/60 px-4 py-3">
+                  <div className="flex items-center justify-between rounded-2xl border border-border bg-muted/50 px-4 py-3">
                     <div>
                       <p className="font-bold">
                         {botForm.summaryEnabled ? "Aktif" : "Nonaktif"}
@@ -243,6 +247,7 @@ export default function PlatformBotSettingsPage() {
                     <button
                       type="button"
                       role="switch"
+                      aria-label="Aktifkan Summary Closing Harian"
                       aria-checked={botForm.summaryEnabled}
                       onClick={() =>
                         setBotForm((current) => ({
@@ -456,7 +461,7 @@ export default function PlatformBotSettingsPage() {
                 </div>
               </div>
 
-              <Button onClick={handleSaveBot} disabled={savingBot}>
+              <Button onClick={handleSaveBot} disabled={savingBot || Boolean(loadError)}>
                 {savingBot ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin mr-1" /> Menyimpan...

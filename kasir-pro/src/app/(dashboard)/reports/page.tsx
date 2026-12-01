@@ -3,6 +3,8 @@
 import { useEffect, useMemo, useState, useTransition } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/page-header";
+import { StatCard } from "@/components/shared/stat-card";
+import { ErrorState } from "@/components/shared/error-state";
 import { ChartDateRangeFilter, ChartWeekFilter } from "@/components/dashboard/chart-date-filter";
 import { ChartFrame } from "@/components/dashboard/chart-frame";
 import { Card, CardContent } from "@/components/ui/card";
@@ -69,15 +71,27 @@ interface ReportData {
 
 function KPILoading() {
   return (
-    <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-7">
-      {Array.from({ length: 7 }).map((_, index) => (
-        <Card key={index}>
-          <CardContent className="p-4 text-center">
-            <Skeleton className="mx-auto mb-2 h-3 w-20" />
-            <Skeleton className="mx-auto h-7 w-28" />
-          </CardContent>
-        </Card>
-      ))}
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, index) => (
+          <Card key={index}>
+            <CardContent className="p-5 space-y-2">
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="h-7 w-32" />
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, index) => (
+          <Card key={`sub-${index}`}>
+            <CardContent className="p-5 space-y-2">
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="h-7 w-28" />
+            </CardContent>
+          </Card>
+        ))}
+      </div>
     </div>
   );
 }
@@ -122,15 +136,27 @@ export default function ReportsPage() {
   const [selectedOutletId, setSelectedOutletId] = useState<string>("ALL");
   const [report, setReport] = useState<ReportData | null>(null);
   const [hasLoaded, setHasLoaded] = useState(false);
+  const [outletsError, setOutletsError] = useState(false);
   const [isPending, startTransition] = useTransition();
 
   useEffect(() => {
+    // Filter cabang bersifat opsional; gagal memuatnya tidak boleh senyap,
+    // tetapi laporan tetap tampil sebagai konsolidasi semua cabang.
     fetch("/api/outlets")
-      .then((r) => r.json())
+      .then((r) => {
+        // Balasan HTTP gagal (mis. 500 JSON) juga harus dianggap gagal, bukan
+        // "tidak ada cabang" - jika tidak, filter kosong tanpa penjelasan.
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return r.json();
+      })
       .then((d) => {
         if (d.data) setOutlets(d.data);
+        setOutletsError(false);
       })
-      .catch(() => {});
+      .catch((error) => {
+        setOutletsError(true);
+        console.warn("[laporan] gagal memuat daftar cabang untuk filter", error);
+      });
   }, []);
 
   useEffect(() => {
@@ -141,7 +167,7 @@ export default function ReportsPage() {
         const params = new URLSearchParams();
         params.set("startDate", reportRange.startDate);
         params.set("endDate", reportRange.endDate);
-        params.set("weekDate", getWeekAnchorDate(weekRange));
+        params.set("weekDate", weekRange.startDate);
         if (selectedOutletId && selectedOutletId !== "ALL") {
           params.set("outletId", selectedOutletId);
         }
@@ -193,10 +219,16 @@ export default function ReportsPage() {
         icon={BarChart3}
       />
 
+      {outletsError && (
+        <Card className="border border-amber-300 bg-amber-50 p-3 text-[11px] font-bold text-amber-700">
+          Daftar cabang gagal dimuat — laporan ditampilkan sebagai konsolidasi semua cabang.
+        </Card>
+      )}
+
       {outlets.length > 0 && (
         <Card className="border border-border p-3.5 bg-card flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 shadow-xs">
           <div>
-            <span className="text-xs font-bold text-slate-900 block">Penyaringan Laporan Cabang</span>
+            <span className="text-xs font-bold text-foreground block">Penyaringan Laporan Cabang</span>
             <span className="text-[11px] text-muted-foreground">Pilih cabang gerai/booth untuk membedah omzet & HPP spesifik atau pantau seluruh jaringan</span>
           </div>
           <div className="w-full sm:w-64">
@@ -275,89 +307,77 @@ export default function ReportsPage() {
           </div>
         </>
       ) : !report ? (
-        <Card className="p-12 text-center">
-          <p className="font-bold text-text-muted">Gagal memuat laporan</p>
-        </Card>
+        <ErrorState
+          title="Gagal memuat laporan"
+          message="Tidak dapat mengambil data laporan bisnis untuk periode yang dipilih."
+          onRetry={() => setReportRange((prev) => ({ ...prev }))}
+        />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 xl:grid-cols-7">
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-xs font-bold uppercase text-text-muted">
-                  Omzet (kas masuk)
-                </p>
-                <p className="text-xl font-black text-accent-primary">
-                  {formatCurrency(report.kpi.totalRevenue)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-xs font-bold uppercase text-text-muted">
-                  Pajak PB1
-                </p>
-                <p className="text-xl font-black text-text-muted">
-                  {formatCurrency(report.kpi.taxCollected)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-xs font-bold uppercase text-text-muted">
-                  Service Charge
-                </p>
-                <p className="text-xl font-black text-text-muted">
-                  {formatCurrency(report.kpi.serviceChargeCollected)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-xs font-bold uppercase text-text-muted">
-                  Omzet Neto
-                </p>
-                <p className="text-xl font-black text-accent-primary">
-                  {formatCurrency(report.kpi.netRevenue)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-xs font-bold uppercase text-text-muted">
-                  Total HPP
-                </p>
-                <p className="text-xl font-black text-accent-danger">
-                  {formatCurrency(report.kpi.totalHpp)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-xs font-bold uppercase text-text-muted">
-                  Laba Kotor
-                </p>
-                <p className="text-xl font-black text-accent-success">
-                  {formatCurrency(report.kpi.totalProfit)}
-                </p>
-              </CardContent>
-            </Card>
-            <Card>
-              <CardContent className="p-4 text-center">
-                <p className="text-xs font-bold uppercase text-text-muted">
-                  Margin (omzet neto)
-                </p>
-                <p className="text-xl font-black">{report.kpi.margin}%</p>
-              </CardContent>
-            </Card>
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard
+                title="Omzet (Kas Masuk)"
+                value={formatCurrency(report.kpi.totalRevenue)}
+                description="Total penerimaan transaksi periode ini"
+                badge="Bruto"
+                badgeVariant="default"
+              />
+              <StatCard
+                title="Omzet Neto"
+                value={formatCurrency(report.kpi.netRevenue)}
+                description="Omzet setelah pajak & service charge"
+                badge="Neto"
+                badgeVariant="neutral"
+              />
+              <StatCard
+                title="Total HPP"
+                value={formatCurrency(report.kpi.totalHpp)}
+                description="Harga pokok penjualan tercatat"
+                badge="Modal"
+                badgeVariant="danger"
+              />
+              <StatCard
+                title="Laba Kotor"
+                value={formatCurrency(report.kpi.totalProfit)}
+                description={`Margin ${report.kpi.margin}% dari omzet neto`}
+                badge="Profit"
+                badgeVariant="success"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <StatCard
+                title="Pajak PB1 / PPN"
+                value={formatCurrency(report.kpi.taxCollected)}
+                description="Titipan pajak terpungut pada periode"
+                badge="Fiskal"
+                badgeVariant="neutral"
+              />
+              <StatCard
+                title="Service Charge"
+                value={formatCurrency(report.kpi.serviceChargeCollected)}
+                description="Biaya layanan terkumpul"
+                badge="Layanan"
+                badgeVariant="neutral"
+              />
+              <StatCard
+                title="Margin Laba Kotor"
+                value={`${report.kpi.margin}%`}
+                description="Rasio laba kotor terhadap omzet neto"
+                badge="Efisiensi"
+                badgeVariant={Number(report.kpi.margin) >= 20 ? "success" : "warning"}
+              />
+            </div>
           </div>
 
           <ChartFrame
             title="Revenue vs HPP vs Profit"
             description={`Trend mingguan untuk periode ${weekLabel}. Pilihan tanggal minggu otomatis mengikuti rentang Senin-Minggu.`}
           >
-            <div className="h-[300px]">
+            <div className="h-[300px] w-full min-w-0">
               {report.revenueTrend.length > 0 ? (
-                <ResponsiveContainer width="100%" height="100%">
+                <ResponsiveContainer width="100%" height={300} minWidth={0}>
                   <AreaChart data={report.revenueTrend}>
                     <CartesianGrid
                       strokeDasharray="3 3"
@@ -374,7 +394,9 @@ export default function ReportsPage() {
                       tick={{ fontSize: 11, fontWeight: 600, fill: "#64748B" }}
                       stroke="#CBD5E1"
                       strokeWidth={1}
-                      tickFormatter={(value) => `${(value / 1000000).toFixed(1)}jt`}
+                      tickFormatter={(value) =>
+                        KADAI_CHART_THEME.formatAxisCurrency(Number(value ?? 0))
+                      }
                     />
                     <Tooltip
                       contentStyle={tooltipStyle}
@@ -420,9 +442,9 @@ export default function ReportsPage() {
               title="Distribusi Kategori"
               description={`Distribusi penjualan kategori berdasarkan data ${rangeLabel}.`}
             >
-              <div className="h-[300px]">
+              <div className="h-[300px] w-full min-w-0">
                 {report.categoryDistribution.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={300} minWidth={0}>
                     <PieChart>
                       <Pie
                         data={report.categoryDistribution}
@@ -432,8 +454,8 @@ export default function ReportsPage() {
                         outerRadius={100}
                         paddingAngle={3}
                         dataKey="value"
-                        stroke="#1A1A1A"
-                        strokeWidth={2.5}
+                        stroke="#FFFFFF"
+                        strokeWidth={2}
                       >
                         {report.categoryDistribution.map((entry, index) => (
                           <Cell key={index} fill={entry.color} />
@@ -461,9 +483,9 @@ export default function ReportsPage() {
               title="Top 5 Produk"
               description={`Produk terlaris berdasarkan performa penjualan pada periode ${rangeLabel}.`}
             >
-              <div className="h-[300px]">
+              <div className="h-[300px] w-full min-w-0">
                 {report.topProducts.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={300} minWidth={0}>
                     <BarChart
                       data={report.topProducts}
                       layout="vertical"
@@ -481,7 +503,7 @@ export default function ReportsPage() {
                         stroke="#CBD5E1"
                         strokeWidth={1}
                         tickFormatter={(value) =>
-                          `${(Number(value ?? 0) / 1000000).toFixed(1)}jt`
+                          KADAI_CHART_THEME.formatAxisCurrency(Number(value ?? 0))
                         }
                       />
                       <YAxis
@@ -520,9 +542,9 @@ export default function ReportsPage() {
               title="Metode Pembayaran"
               description={`Distribusi metode pembayaran berdasarkan transaksi dari ${rangeLabel}.`}
             >
-              <div className="h-[300px]">
+              <div className="h-[300px] w-full min-w-0">
                 {report.paymentDistribution.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={300} minWidth={0}>
                     <PieChart>
                       <Pie
                         data={report.paymentDistribution}
@@ -561,9 +583,9 @@ export default function ReportsPage() {
               title="Distribusi Per Jam"
               description={`Sebaran transaksi per jam berdasarkan data ${rangeLabel}.`}
             >
-              <div className="h-[300px]">
+              <div className="h-[300px] w-full min-w-0">
                 {report.hourlyDistribution.length > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%">
+                  <ResponsiveContainer width="100%" height={300} minWidth={0}>
                     <BarChart data={report.hourlyDistribution}>
                       <CartesianGrid
                         strokeDasharray="3 3"

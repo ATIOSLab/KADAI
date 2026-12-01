@@ -14,26 +14,29 @@ export const createUserSchema = z.object({
   password: z.string().min(8, "Password minimal 8 karakter").max(72),
   supervisorPin: z.string().regex(/^\d{6,8}$/, "PIN harus 6-8 digit angka").optional().nullable(),
   role: z.enum(["ADMIN", "MANAGER", "CASHIER", "KITCHEN", "INVENTORY", "ACCOUNTANT"]).default("CASHIER"),
-  avatar: z.string().optional().nullable(),
+  outletId: z.string().min(1).max(64).optional().nullable(),
+  avatar: z.string().max(500).optional().nullable(),
 });
 
 export const updateUserSchema = z.object({
   name: z.string().min(1).max(100).optional(),
   email: z.string().email().optional(),
-  password: z.string().min(8, "Password minimal 8 karakter").optional(),
+  password: z.string().min(8, "Password minimal 8 karakter").max(72).optional(),
   supervisorPin: z.string().regex(/^\d{6,8}$/, "PIN harus 6-8 digit angka").optional().nullable(),
   role: z.enum(["ADMIN", "MANAGER", "CASHIER", "KITCHEN", "INVENTORY", "ACCOUNTANT"]).optional(),
+  outletId: z.string().min(1).max(64).optional().nullable(),
   isActive: z.boolean().optional(),
-  avatar: z.string().optional().nullable(),
+  avatar: z.string().max(500).optional().nullable(),
 });
 
 export const changePasswordSchema = z
   .object({
-    currentPassword: z.string().min(1, "Password saat ini wajib diisi"),
-    newPassword: z.string().min(8, "Password baru minimal 8 karakter"),
+    currentPassword: z.string().min(1, "Password saat ini wajib diisi").max(72),
+    newPassword: z.string().min(8, "Password baru minimal 8 karakter").max(72),
     confirmPassword: z
       .string()
-      .min(8, "Konfirmasi password minimal 8 karakter"),
+      .min(8, "Konfirmasi password minimal 8 karakter")
+      .max(72),
   })
   .refine((data) => data.newPassword === data.confirmPassword, {
     message: "Konfirmasi password baru tidak cocok",

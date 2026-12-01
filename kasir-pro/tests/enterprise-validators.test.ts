@@ -17,7 +17,7 @@ test("Outlet validation: enforces uppercase code and valid schema", () => {
     taxType: "PB1_10",
   });
   assert.equal(valid.code, "THM-01");
-  assert.equal(valid.outletType, "RETAIL_BOOTH");
+  assert.equal(valid.outletType, "FULL_SERVICE_STORE");
   assert.equal(valid.kitchenWorkflow, "DIRECT_SERVE");
   assert.equal(valid.costingMethod, "FIFO");
 

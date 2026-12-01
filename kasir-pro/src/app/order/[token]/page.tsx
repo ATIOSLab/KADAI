@@ -25,6 +25,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { apiFetch, ApiError } from "@/lib/api";
 
 interface MenuItem {
   id: string;
@@ -88,20 +89,15 @@ export default function TableOrderPage({
     async function loadData() {
       try {
         setLoading(true);
-        const res = await fetch(`/api/order?token=${token}`);
-        const data = await res.json();
-        if (!res.ok) {
-          setError(data.error || "Gagal memuat menu");
-          return;
-        }
+        const data = await apiFetch<any>(`/api/order?token=${token}`);
 
         setTableData(data.table);
         setStoreData(data.store);
         setCategories(["Semua", ...(data.categories || [])]);
         setProducts(data.products || []);
         setSelfOrderEnabled(data.selfOrderEnabled === true);
-      } catch {
-        setError("Gagal terhubung ke server");
+      } catch (err) {
+        setError(err instanceof ApiError ? err.message : "Gagal terhubung ke server");
       } finally {
         setLoading(false);
       }
@@ -110,6 +106,8 @@ export default function TableOrderPage({
   }, [token]);
 
   const addToCart = (item: MenuItem) => {
+    // KD-P1: tanpa self-order, katalog tidak boleh membentuk keranjang.
+    if (!selfOrderEnabled) return;
     const existing = cart.get(item.id);
     const updated = new Map(cart);
     if (existing) {
@@ -163,6 +161,11 @@ export default function TableOrderPage({
   const grandTotal = subtotal + serviceCharge + taxAmount;
 
   const handleSubmitOrder = async () => {
+    // KD-P1: POST /api/order tetap 403 — jangan pernah mengirim keranjang.
+    if (!selfOrderEnabled) {
+      toast.error("Pemesanan mandiri belum aktif. Silakan pesan melalui kasir.");
+      return;
+    }
     if (cartItems.length === 0) {
       toast.error("Keranjang masih kosong");
       return;
@@ -181,17 +184,10 @@ export default function TableOrderPage({
         })),
       };
 
-      const res = await fetch("/api/order", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Gagal mengirim pesanan");
-        return;
-      }
+      const data = await apiFetch<{ invoiceNumber: string; totalAmount: number }>(
+        "/api/order",
+        { method: "POST", body: payload }
+      );
 
       setOrderSuccess({
         invoiceNumber: data.invoiceNumber,
@@ -200,8 +196,8 @@ export default function TableOrderPage({
       setCart(new Map());
       setIsCartOpen(false);
       toast.success("Pesanan Anda berhasil dikirim ke dapur!");
-    } catch {
-      toast.error("Terjadi kesalahan jaringan");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Terjadi kesalahan jaringan");
     } finally {
       setSubmitting(false);
     }
@@ -395,8 +391,8 @@ export default function TableOrderPage({
         </div>
       </main>
 
-      {/* Floating Bottom Cart Bar */}
-      {totalItemCount > 0 && (
+      {/* Floating Bottom Cart Bar — hanya saat self-order aktif (KD-P1) */}
+      {selfOrderEnabled && totalItemCount > 0 && (
         <div className="fixed bottom-0 left-0 right-0 z-40 bg-card/95 backdrop-blur border-t border-border p-3 neo-shadow">
           <div className="max-w-xl mx-auto flex items-center justify-between gap-3">
             <div>
@@ -418,8 +414,10 @@ export default function TableOrderPage({
         </div>
       )}
 
-      {/* Cart & Checkout Drawer Modal */}
-      <Dialog open={isCartOpen} onOpenChange={setIsCartOpen}>
+      {/* Cart & Checkout Drawer Modal — TIDAK dirender saat self-order tertutup,
+          sehingga tidak ada tombol "Kirim Pesanan" yang bisa ditekan (KD-P1). */}
+      {selfOrderEnabled && (
+        <Dialog open={isCartOpen} onOpenChange={setIsCartOpen}>
         <DialogContent className="max-w-lg neo-border neo-shadow max-h-[90vh] flex flex-col">
           <DialogHeader>
             <DialogTitle className="text-lg font-black flex items-center gap-2">
@@ -534,7 +532,8 @@ export default function TableOrderPage({
             </Button>
           </DialogFooter>
         </DialogContent>
-      </Dialog>
+        </Dialog>
+      )}
     </div>
   );
 }

@@ -77,6 +77,13 @@ async function parseDateRange(request: NextRequest) {
   const defaults = getDefaultDateRange(timezone);
   const startParam = searchParams.get("startDate");
   const endParam = searchParams.get("endDate");
+  const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+  if (
+    (startParam && (!DATE_ONLY.test(startParam) || !Number.isFinite(Date.parse(startParam)))) ||
+    (endParam && (!DATE_ONLY.test(endParam) || !Number.isFinite(Date.parse(endParam))))
+  ) {
+    throw new Error("INVALID_DATE_RANGE");
+  }
 
   return {
     startDate: startParam
@@ -188,6 +195,16 @@ export async function GET(request: NextRequest) {
     const search = searchParams.get("search")?.trim() || undefined;
     const page = Number(searchParams.get("page") || "1");
     const limit = Number(searchParams.get("limit") || "20");
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > 100000 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      return NextResponse.json({ error: "Pagination tidak valid" }, { status: 400 });
+    }
 
     const rangeWhere: Prisma.FinanceEntryWhereInput = {
       isArchived: false,

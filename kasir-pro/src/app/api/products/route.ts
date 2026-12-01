@@ -3,11 +3,12 @@ import { redactCosts } from "@/app/api/_lib/access";
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createProductSchema } from "@/lib/validators/product";
+import { productImageUrlAllowedForStore } from "@/lib/product-image";
 import { logActivity } from "@/lib/activity-logger";
 import { getSessionUserFromRequest } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import { INVENTORY_ROLES, hasRequiredRole } from "@/lib/rbac";
-import { checkFeature, checkProductLimit, checkSkuLimit } from "@/lib/plan-limits";
+import { checkProductLimit, checkSkuLimit } from "@/lib/plan-limits";
 import { ZodError } from "zod";
 
 function normalizeUnitName(name: string) {
@@ -78,7 +79,7 @@ export async function GET(request: NextRequest) {
           batches: {
             where: {
               remainingQty: { gt: 0 },
-              ...(outletFilter ? { outletId: outletFilter } : {}),
+              ...(outletFilter ? { OR: [{ outletId: outletFilter }, { outletId: null }] } : {}),
             },
             orderBy: { purchaseDate: "asc" },
           },
@@ -163,6 +164,16 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const data = createProductSchema.parse(body);
+
+    // SEC-010-05: `image` hanya boleh null atau berkas milik tenant pemanggil.
+    // Menyimpan URL berkas tenant lain akan membuat update/delete produk
+    // berikutnya menghapus berkas itu (deleteProductImageByUrl) lintas-tenant.
+    if (!productImageUrlAllowedForStore(data.image, scope.storeId)) {
+      return NextResponse.json(
+        { error: "Gambar produk bukan milik toko Anda" },
+        { status: 403 }
+      );
+    }
 
     // Kuota SKU paket (null = tanpa batas) hanya dihitung untuk produk ber-SKU
     if (data.sku) {

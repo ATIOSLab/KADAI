@@ -39,12 +39,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, message: "Invoice tidak ditemukan (diabaikan)" });
     }
 
+    if (typeof body.paid_amount !== "number" || !Number.isFinite(body.paid_amount) || body.paid_amount < 0) {
+      return NextResponse.json(
+        { success: false, message: "Nominal paid_amount tidak valid atau tidak disertakan" },
+        { status: 400 }
+      );
+    }
+
     const hasil = await settleInvoice({
       invoiceId: invoice.id,
       paidBy: "Xendit Webhook",
       providerRef: body.id,
       paidAmount: body.paid_amount,
-      notes: `Xendit PAID ${body.paid_amount ?? ""}`,
+      notes: `Xendit PAID ${body.paid_amount}`,
     });
 
     if ("underpaid" in hasil && hasil.underpaid) {

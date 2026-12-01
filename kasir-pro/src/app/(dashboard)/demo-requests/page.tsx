@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Users,
   CheckCircle2,
@@ -12,10 +12,19 @@ import {
   ShieldCheck,
   RefreshCw,
 } from "lucide-react";
+import { PageHeader } from "@/components/shared/page-header";
+import { StatCard } from "@/components/shared/stat-card";
+import { TableToolbar } from "@/components/shared/table-toolbar";
+import { TablePagination } from "@/components/shared/table-pagination";
+import { ErrorState } from "@/components/shared/error-state";
+import { EmptyState } from "@/components/shared/empty-state";
+import { paginateItems } from "@/lib/pagination";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
+import { apiFetch, ApiError } from "@/lib/api";
 
 interface DemoRequestItem {
   id: string;
@@ -42,20 +51,23 @@ interface DemoRequestItem {
 export default function DemoRequestsAdminPage() {
   const [requests, setRequests] = useState<DemoRequestItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<string>("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
 
   const fetchRequests = async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/demo-requests");
-      const json = await res.json();
-      if (res.ok && json.success) {
-        setRequests(json.data || []);
-      } else {
-        toast.error(json.error || "Gagal memuat permohonan demo");
-      }
-    } catch {
-      toast.error("Gagal terhubung ke server");
+      setLoadError(null);
+      const json = await apiFetch<{ data: any[] }>("/api/demo-requests");
+      setRequests(json.data || []);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Gagal terhubung ke server";
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -71,22 +83,16 @@ export default function DemoRequestsAdminPage() {
   ) => {
     try {
       setUpdatingId(id);
-      const res = await fetch(`/api/demo-requests/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status }),
-      });
-      const json = await res.json();
-      if (res.ok && json.success) {
-        toast.success(`Status berhasil diperbarui menjadi ${status}`);
-        setRequests((prev) =>
-          prev.map((r) => (r.id === id ? { ...r, ...json.data } : r))
-        );
-      } else {
-        toast.error(json.error || "Gagal memperbarui status");
-      }
-    } catch {
-      toast.error("Terjadi kesalahan jaringan");
+      const json = await apiFetch<{ data: any }>(
+        `/api/demo-requests/${id}`,
+        { method: "PATCH", body: { status } }
+      );
+      toast.success(`Status berhasil diperbarui menjadi ${status}`);
+      setRequests((prev) =>
+        prev.map((r) => (r.id === id ? { ...r, ...json.data } : r))
+      );
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Terjadi kesalahan jaringan");
     } finally {
       setUpdatingId(null);
     }
@@ -101,114 +107,167 @@ export default function DemoRequestsAdminPage() {
     return `https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`;
   };
 
+  const STATUS_FILTER_LABELS: Record<string, string> = {
+    ALL: "Semua",
+    PENDING: "Menunggu ACC",
+    APPROVED: "Disetujui",
+    CONTACTED: "Dihubungi",
+    REJECTED: "Ditolak",
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-black tracking-tight text-slate-950 flex items-center gap-2">
-            <Users className="size-6 text-primary" />
-            <span>Permohonan Demo & Prospek Klien</span>
-          </h1>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Daftar prospek bisnis yang mengajukan permohonan demo dan kode akses sistem KADAI.
-          </p>
-        </div>
+    <div className="space-y-6 animate-slide-up">
+      <PageHeader
+        eyebrow="Operator Platform"
+        title="Permohonan Demo & Prospek Klien"
+        description="Daftar prospek bisnis yang mengajukan permohonan demo dan kode akses sistem KADAI."
+        icon={Users}
+      >
         <Button
           variant="outline"
           size="sm"
           onClick={fetchRequests}
           disabled={loading}
-          className="rounded-xl font-bold text-xs flex items-center gap-1.5"
+          className="h-9 text-xs flex items-center gap-1.5"
         >
           <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
           <span>Segarkan Data</span>
         </Button>
-      </div>
+      </PageHeader>
 
       {/* Overview Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-        <Card className="rounded-2xl p-4 bg-white border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Total Permohonan</span>
-            <span className="size-8 rounded-lg bg-slate-100 flex items-center justify-center text-slate-700">
-              <Users className="size-4" />
-            </span>
-          </div>
-          <div className="text-2xl font-black text-slate-950 mt-2">{requests.length}</div>
-        </Card>
-
-        <Card className="rounded-2xl p-4 bg-white border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Menunggu ACC</span>
-            <span className="size-8 rounded-lg bg-amber-50 flex items-center justify-center text-amber-600">
-              <Clock className="size-4" />
-            </span>
-          </div>
-          <div className="text-2xl font-black text-amber-600 mt-2">
-            {requests.filter((r) => r.status === "PENDING").length}
-          </div>
-        </Card>
-
-        <Card className="rounded-2xl p-4 bg-white border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Disetujui (ACC)</span>
-            <span className="size-8 rounded-lg bg-emerald-50 flex items-center justify-center text-emerald-600">
-              <CheckCircle2 className="size-4" />
-            </span>
-          </div>
-          <div className="text-2xl font-black text-emerald-600 mt-2">
-            {requests.filter((r) => r.status === "APPROVED").length}
-          </div>
-        </Card>
-
-        <Card className="rounded-2xl p-4 bg-white border-slate-200 shadow-xs">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-500">Sudah Dihubungi</span>
-            <span className="size-8 rounded-lg bg-blue-50 flex items-center justify-center text-blue-600">
-              <MessageCircle className="size-4" />
-            </span>
-          </div>
-          <div className="text-2xl font-black text-blue-600 mt-2">
-            {requests.filter((r) => r.status === "CONTACTED").length}
-          </div>
-        </Card>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Total Permohonan"
+          value={loading ? "—" : requests.length}
+          description="Seluruh prospek demo masuk"
+          icon={Users}
+          badge="Leads"
+          badgeVariant="neutral"
+        />
+        <StatCard
+          title="Menunggu ACC"
+          value={loading ? "—" : requests.filter((r) => r.status === "PENDING").length}
+          description="Perlu peninjauan & aktivasi"
+          icon={Clock}
+          badge="Pending"
+          badgeVariant="warning"
+        />
+        <StatCard
+          title="Disetujui (ACC)"
+          value={loading ? "—" : requests.filter((r) => r.status === "APPROVED").length}
+          description="Kode akses demo aktif"
+          icon={CheckCircle2}
+          badge="Aktif"
+          badgeVariant="success"
+        />
+        <StatCard
+          title="Sudah Dihubungi"
+          value={loading ? "—" : requests.filter((r) => r.status === "CONTACTED").length}
+          description="Tindak lanjut via WhatsApp"
+          icon={MessageCircle}
+          badge="Follow-up"
+          badgeVariant="default"
+        />
       </div>
 
       {/* Leads Table */}
-      <Card className="rounded-2xl bg-white border-slate-200 shadow-xs overflow-hidden">
-        <CardHeader className="pb-3 border-b border-slate-100">
-          <CardTitle className="text-base font-bold text-slate-950">
-            Daftar Pengajuan Demo Masuk
-          </CardTitle>
-          <CardDescription className="text-xs">
-            Setujui permohonan atau kirim pesan WhatsApp otomatis beserta kode akses demo.
-          </CardDescription>
+      <Card className="rounded-2xl bg-card border-border shadow-xs overflow-hidden">
+        <CardHeader className="pb-3 border-b border-border space-y-3">
+          <div>
+            <CardTitle className="text-base font-bold text-foreground">
+              Daftar Pengajuan Demo Masuk
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Setujui permohonan atau kirim pesan WhatsApp otomatis beserta kode akses demo.
+            </CardDescription>
+          </div>
+          <TableToolbar
+            searchValue={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Cari usaha, pemohon, no. WA..."
+            activeFilterCount={statusFilter !== "ALL" ? 1 : 0}
+            onResetFilters={() => {
+              setSearch("");
+              setStatusFilter("ALL");
+              setPage(1);
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(["ALL", "PENDING", "APPROVED", "CONTACTED", "REJECTED"] as const).map((st) => (
+                <Button
+                  key={st}
+                  type="button"
+                  size="sm"
+                  variant={statusFilter === st ? "default" : "outline"}
+                  className="min-h-9 text-xs"
+                  onClick={() => {
+                    setStatusFilter(st);
+                    setPage(1);
+                  }}
+                >
+                  {STATUS_FILTER_LABELS[st] ?? st}
+                </Button>
+              ))}
+            </div>
+          </TableToolbar>
         </CardHeader>
         <CardContent className="p-0">
-          {requests.length === 0 ? (
-            <div className="text-center py-12 space-y-2">
-              <Store className="size-10 text-slate-300 mx-auto" />
-              <p className="text-xs text-slate-500 font-medium">Belum ada pengajuan demo baru.</p>
+          {loading ? (
+            <div className="text-center py-12 text-xs text-muted-foreground">
+              Memuat pengajuan demo...
             </div>
-          ) : (
-            <div className="neo-table overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead className="bg-slate-50 border-b border-slate-200 text-slate-700">
-                  <tr>
-                    <th className="py-3 px-4 font-bold">Waktu</th>
-                    <th className="py-3 px-4 font-bold">Pemohon & Usaha</th>
-                    <th className="py-3 px-4 font-bold">Kontak WhatsApp</th>
-                    <th className="py-3 px-4 font-bold">Sektor / Gerai</th>
-                    <th className="py-3 px-4 font-bold">Kode Akses</th>
-                    <th className="py-3 px-4 font-bold">Status</th>
-                    <th className="py-3 px-4 font-bold text-right">Tindakan Super Admin</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 text-slate-800">
-                  {requests.map((item) => (
-                    <tr key={item.id} className="hover:bg-slate-50/70 transition-colors">
-                      <td className="py-3.5 px-4 text-slate-500 whitespace-nowrap">
+          ) : loadError ? (
+            <div className="p-4">
+              <ErrorState message={loadError} onRetry={fetchRequests} />
+            </div>
+          ) : (() => {
+            const q = search.trim().toLowerCase();
+            const filteredRequests = requests.filter((r) => {
+              if (statusFilter !== "ALL" && r.status !== statusFilter) return false;
+              if (!q) return true;
+              return (
+                r.businessName.toLowerCase().includes(q) ||
+                r.fullName.toLowerCase().includes(q) ||
+                r.phone.toLowerCase().includes(q)
+              );
+            });
+            const paged = paginateItems(filteredRequests, page, pageSize);
+
+            if (filteredRequests.length === 0) {
+              return (
+                <EmptyState
+                  icon={Store}
+                  title={q || statusFilter !== "ALL" ? "Tidak ada pengajuan yang cocok" : "Belum ada pengajuan demo baru"}
+                  description={q || statusFilter !== "ALL" ? "Ubah kata kunci pencarian atau reset filter." : "Pengajuan demo baru dari halaman publik akan tampil di sini."}
+                  actionLabel={q || statusFilter !== "ALL" ? "Reset Filter" : undefined}
+                  onAction={q || statusFilter !== "ALL" ? () => { setSearch(""); setStatusFilter("ALL"); setPage(1); } : undefined}
+                />
+              );
+            }
+
+            return (
+              <div className="space-y-4">
+                <div className="neo-table overflow-x-auto border-0 rounded-none">
+                  <table className="w-full min-w-[920px] text-left text-xs border-collapse">
+                    <thead className="bg-muted/60 border-b border-border text-muted-foreground">
+                      <tr>
+                        <th className="py-3 px-4 font-bold">Waktu</th>
+                        <th className="py-3 px-4 font-bold">Pemohon &amp; Usaha</th>
+                        <th className="py-3 px-4 font-bold">Kontak WhatsApp</th>
+                        <th className="py-3 px-4 font-bold">Sektor / Gerai</th>
+                        <th className="py-3 px-4 font-bold">Kode Akses</th>
+                        <th className="py-3 px-4 font-bold">Status</th>
+                        <th className="py-3 px-4 font-bold text-right">Tindakan Super Admin</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border text-foreground">
+                      {paged.data.map((item) => (
+                    <tr key={item.id} className="hover:bg-muted/40 transition-colors">
+                      <td className="py-3.5 px-4 text-muted-foreground whitespace-nowrap">
                         {new Date(item.createdAt).toLocaleDateString("id-ID", {
                           day: "numeric",
                           month: "short",
@@ -218,80 +277,91 @@ export default function DemoRequestsAdminPage() {
                         })}
                       </td>
                       <td className="py-3.5 px-4 font-medium">
-                        <div className="font-bold text-slate-950 flex items-center gap-1.5 flex-wrap">
+                        <div className="font-bold text-foreground flex items-center gap-1.5 flex-wrap">
                           <span>{item.businessName}</span>
                           {item.taxStatus && (
-                            <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${item.taxStatus === "NON_PKP" ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-orange-50 text-orange-700 border-orange-200"}`}>
+                            <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded border ${statusColorClasses(item.taxStatus === "NON_PKP" ? "success" : "caution")}`}>
                               {item.taxStatus === "NON_PKP" ? "Non-PKP" : "PKP"}
                             </span>
                           )}
                           {item.legalEntityType && (
-                            <span className="text-[9px] font-medium px-1.5 py-0.2 rounded bg-slate-100 text-slate-700 border border-slate-200">
+                            <span className={`text-[9px] font-medium px-1.5 py-0.2 rounded border ${statusColorClasses("slateStrong")}`}>
                               {item.legalEntityType}
                             </span>
                           )}
                         </div>
-                        <div className="text-[11px] text-slate-500">
+                        <div className="text-[11px] text-muted-foreground">
                           {item.fullName}
-                          {item.nib && <span className="font-mono text-[10px] text-slate-400 ml-1.5">NIB: {item.nib}</span>}
-                          {item.ownerNik && <span className="font-mono text-[10px] text-slate-400 ml-1.5">NIK: {item.ownerNik}</span>}
-                          {item.npwp && <span className="font-mono text-[10px] text-slate-400 ml-1.5">NPWP: {item.npwp}</span>}
+                          {item.nib && <span className="font-mono text-[10px] text-muted-foreground ml-1.5">NIB: {item.nib}</span>}
+                          {item.ownerNik && <span className="font-mono text-[10px] text-muted-foreground ml-1.5">NIK: {item.ownerNik}</span>}
+                          {item.npwp && <span className="font-mono text-[10px] text-muted-foreground ml-1.5">NPWP: {item.npwp}</span>}
                         </div>
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-mono text-slate-900">{item.phone}</div>
+                        <div className="font-mono text-foreground">{item.phone}</div>
                         {item.email && (
-                          <div className="text-[10px] text-slate-400">{item.email}</div>
+                          <div className="text-[10px] text-muted-foreground">{item.email}</div>
                         )}
                       </td>
                       <td className="py-3.5 px-4">
-                        <div className="font-semibold text-slate-700">{item.businessType}</div>
-                        <div className="text-[11px] text-slate-500">{item.outletCount} Gerai</div>
+                        <div className="font-semibold text-foreground">{item.businessType}</div>
+                        <div className="text-[11px] text-muted-foreground">{item.outletCount} Gerai</div>
                       </td>
-                      <td className="py-3.5 px-4">
-                        <span className="font-mono font-bold text-primary bg-orange-50 px-2 py-0.5 rounded border border-orange-200">
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <span className={`inline-block whitespace-nowrap font-mono font-bold px-2 py-0.5 rounded border ${statusColorClasses("ember")}`}>
                           {item.accessCode}
                         </span>
                       </td>
                       <td className="py-3.5 px-4">
                         {item.status === "PENDING" && (
-                          <Badge className="bg-amber-100 text-amber-800 hover:bg-amber-100 border-amber-200 text-[10px]">
+                          <Badge className={`${statusColorClasses("warningSoft")} text-[10px]`}>
                             Menunggu ACC
                           </Badge>
                         )}
                         {item.status === "APPROVED" && (
-                          <Badge className="bg-emerald-100 text-emerald-800 hover:bg-emerald-100 border-emerald-200 text-[10px]">
+                          <Badge className={`${statusColorClasses("successSoft")} text-[10px]`}>
                             Disetujui
                           </Badge>
                         )}
                         {item.status === "CONTACTED" && (
-                          <Badge className="bg-blue-100 text-blue-800 hover:bg-blue-100 border-blue-200 text-[10px]">
+                          <Badge className={`${statusColorClasses("infoSoft")} text-[10px]`}>
                             Dihubungi
                           </Badge>
                         )}
                         {item.status === "REJECTED" && (
-                          <Badge className="bg-slate-100 text-slate-600 hover:bg-slate-100 border-slate-200 text-[10px]">
+                          <Badge className={`${statusColorClasses("slate")} text-[10px]`}>
                             Ditolak
                           </Badge>
                         )}
                       </td>
                       <td className="py-3.5 px-4 text-right space-x-1.5 whitespace-nowrap">
                         {item.status === "PENDING" && (
-                          <Button
-                            size="sm"
-                            disabled={updatingId === item.id}
-                            onClick={() => handleUpdateStatus(item.id, "APPROVED")}
-                            className="h-7 text-[11px] px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-                          >
-                            Setujui (ACC)
-                          </Button>
+                          <>
+                            <Button
+                              size="sm"
+                              disabled={updatingId === item.id}
+                              onClick={() => handleUpdateStatus(item.id, "APPROVED")}
+                              className="min-h-9 text-xs px-3 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
+                            >
+                              Setujui (ACC)
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              disabled={updatingId === item.id}
+                              onClick={() => handleUpdateStatus(item.id, "REJECTED")}
+                              className="min-h-9 text-xs px-3 rounded-lg border-rose-300 text-rose-600 hover:bg-rose-50 font-bold"
+                            >
+                              Tolak
+                            </Button>
+                          </>
                         )}
 
                         <Button
                           asChild
                           size="sm"
                           variant="outline"
-                          className="h-7 text-[11px] px-2.5 rounded-lg border-[#25D366] text-[#25D366] hover:bg-emerald-50 font-bold"
+                          className="min-h-9 text-xs px-3 rounded-lg border-[#25D366] text-[#25D366] hover:bg-emerald-50 font-bold"
                         >
                           <a
                             href={getWaLink(item)}
@@ -311,10 +381,25 @@ export default function DemoRequestsAdminPage() {
                       </td>
                     </tr>
                   ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+                    </tbody>
+                  </table>
+                </div>
+                <TablePagination
+                  page={paged.pagination.page}
+                  pageSize={paged.pagination.limit}
+                  totalItems={paged.pagination.total}
+                  totalPages={paged.pagination.totalPages}
+                  itemLabel="pengajuan"
+                  className="px-4 pb-4"
+                  onPageChange={setPage}
+                  onPageSizeChange={(nextSize) => {
+                    setPageSize(nextSize);
+                    setPage(1);
+                  }}
+                />
+              </div>
+            );
+          })()}
         </CardContent>
       </Card>
     </div>

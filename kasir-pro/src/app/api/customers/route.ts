@@ -112,6 +112,19 @@ export async function PUT(req: NextRequest) {
     const body = await req.json();
     const validated = updateCustomerSchema.parse(body);
 
+    const isManager = hasRequiredRole(sessionUser.role, ADMIN_MANAGER_ROLES);
+    if (
+      !isManager &&
+      (validated.isActive !== undefined ||
+        validated.loyaltyPoints !== undefined ||
+        validated.memberTier !== undefined)
+    ) {
+      return jsonError(
+        "Hanya Admin/Manager yang dapat mengubah status aktif, tier, atau poin loyalitas pelanggan",
+        403
+      );
+    }
+
     const owned = await prisma.customer.findFirst({
       where: { id: validated.id, storeId: scope.storeId },
       select: { id: true, isActive: true },
@@ -131,9 +144,9 @@ export async function PUT(req: NextRequest) {
         // tabel, tetapi tidak pernah ikut tersimpan karena tidak ada di skema
         // validasi - input pengguna hilang tanpa pesan.
         ...(validated.notes !== undefined && { notes: validated.notes || null }),
-        ...(validated.memberTier && { memberTier: validated.memberTier }),
-        ...(validated.loyaltyPoints !== undefined && { loyaltyPoints: validated.loyaltyPoints }),
-        ...(validated.isActive !== undefined && { isActive: validated.isActive }),
+        ...(isManager && validated.memberTier && { memberTier: validated.memberTier }),
+        ...(isManager && validated.loyaltyPoints !== undefined && { loyaltyPoints: validated.loyaltyPoints }),
+        ...(isManager && validated.isActive !== undefined && { isActive: validated.isActive }),
       },
     });
 

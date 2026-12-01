@@ -11,3 +11,10 @@ CLAUDE.md
 .env.test.local
 .env.production.local
 tsconfig.tsbuildinfo
+scripts/e2e
+tests
+evidence
+verified_*.png
+*.bak
+__pycache__
+*.pyc

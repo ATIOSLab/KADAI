@@ -1,5 +1,7 @@
 import { NextRequest } from "next/server";
 import { getServerSessionUser } from "@/lib/session";
+import { resolveTenantScope } from "@/lib/tenant-scope";
+import { POS_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { verifySupervisorPin } from "@/lib/rbac/pin";
 import { jsonOk, jsonError, handleApiError } from "@/lib/api-response";
 
@@ -10,10 +12,19 @@ export async function POST(req: NextRequest) {
       return jsonError("Unauthorized", 401);
     }
 
+    if (!hasRequiredRole(sessionUser.role, POS_ROLES)) {
+      return jsonError("Role Anda tidak diizinkan memverifikasi PIN supervisor", 403);
+    }
+
+    const scope = await resolveTenantScope(sessionUser);
+    if (!scope.ok) {
+      return jsonError(scope.message, scope.status);
+    }
+
     const body = await req.json();
     const { pin } = body;
 
-    if (!pin) {
+    if (!pin || typeof pin !== "string") {
       return jsonError("PIN wajib diisi", 400);
     }
 
@@ -22,7 +33,7 @@ export async function POST(req: NextRequest) {
       req.headers.get("x-real-ip") ||
       "unknown";
 
-    const verification = await verifySupervisorPin(pin, clientIp, sessionUser.storeId ?? null);
+    const verification = await verifySupervisorPin(pin, clientIp, scope.storeId, sessionUser.id);
 
     if (!verification.valid) {
       return jsonError(verification.error || "PIN Supervisor tidak valid", 403);

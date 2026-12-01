@@ -99,18 +99,21 @@ export async function PUT(
       }
 
       case "SUSPEND_TENANT": {
-        if (activeSubscription) {
-          await prisma.storeSubscription.update({
-            where: { id: activeSubscription.id },
+        await prisma.$transaction(async (tx) => {
+          // Batalkan seluruh langganan aktif/past-due milik tenant secara atomik.
+          await tx.storeSubscription.updateMany({
+            where: { storeId, status: { in: ["ACTIVE", "PAST_DUE"] } },
             data: { status: "CANCELLED" },
           });
-        }
-        if (body.suspendOwners) {
-          await prisma.user.updateMany({
-            where: { storeId, role: "ADMIN", isDemo: false },
-            data: { isActive: false },
-          });
-        }
+          if (body.suspendOwners) {
+            // Nonaktifkan SELURUH akun operasional non-demo milik tenant (bukan
+            // hanya ADMIN) agar manager/kasir tidak tetap bisa login & bertransaksi.
+            await tx.user.updateMany({
+              where: { storeId, isDemo: false },
+              data: { isActive: false },
+            });
+          }
+        });
         await logActivity({
           userId: sessionUser.id,
           action: ActionType.TENANT_SUSPENDED,

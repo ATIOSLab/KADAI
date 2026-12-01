@@ -95,6 +95,7 @@ export function RoiCalculatorSection() {
               </div>
               <input
                 type="range"
+                aria-label="Omzet penjualan per bulan"
                 min={5000000}
                 max={250000000}
                 step={5000000}

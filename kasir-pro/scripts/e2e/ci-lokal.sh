@@ -51,7 +51,7 @@ echo "== 3/7 seed inti"
 npm run db:seed || exit 2
 
 echo "== 4/7 seed klaster demo + simulasi transaksi"
-npm run db:seed:demo || exit 2
+SEED_DEMO_ON_START=true npm run db:seed:demo || exit 2
 
 echo "== 5/7 build produksi"
 npx next build || exit 2

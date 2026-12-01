@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+// @ts-expect-error Node native TypeScript runner requires the explicit extension.
+import { productImageFileBelongsToStore, productImageUrlAllowedForStore } from "../src/lib/product-image.ts";
+// @ts-expect-error Node native TypeScript runner requires the explicit extension.
+import { createProductSchema } from "../src/lib/validators/product.ts";
 
 const read = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const apiDir = new URL("../src/app/api", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1");
@@ -539,4 +543,194 @@ test("fitur paket (KDS, transfer stok, dapur pusat, SKU) benar-benar ditegakkan"
     read("src/app/api/outlets/route.ts"),
     /validated\.outletType === "CENTRAL_KITCHEN"/
   );
+});
+
+// ── Regresi audit otorisasi aegis R-010 (SEC-010) ─────────────────────────────
+// SEC-010-01: DELETE /api/uploads/products dulu hanya digerbangi peran; URL dari
+// klien dipercaya apa adanya sehingga berkas milik tenant lain dapat dihapus
+// siapa pun yang berperan INVENTORY/MANAGER. Kini kepemilikan diverifikasi dari
+// prefiks storeId pada nama berkas (dibuat server-side) + scope tenant pemanggil.
+
+test("hapus gambar produk hanya untuk berkas milik store pemanggil (SEC-010-01)", () => {
+  const uploads = route("uploads/products");
+  const lib = read("src/lib/product-image.ts");
+
+  // Endpoint wajib meresolusi tenant pemanggil, bukan sekadar memeriksa peran.
+  assert.match(uploads, /resolveTenantScope/, "endpoint upload wajib resolve tenant");
+  assert.match(
+    uploads,
+    /saveProductImage\(file, scope\.storeId\)/,
+    "unggahan baru harus diberi label storeId server-side"
+  );
+
+  // URL dari klien divalidasi kepemilikannya; selain milik store pemanggil → 403.
+  assert.match(
+    uploads,
+    /productImageFileBelongsToStore\(imageUrl, scope\.storeId\)\)\s*\{[\s\S]{0,220}?status: 403/,
+    "berkas bukan milik store pemanggil wajib ditolak 403 sebelum dihapus"
+  );
+  assert.match(
+    uploads,
+    /deleteProductImageByUrl\(imageUrl\)/,
+    "penghapusan hanya terjadi setelah kepemilikan terbukti"
+  );
+
+  // Kepemilikan dibaca dari prefiks nama berkas yang berisi storeId.
+  assert.match(
+    lib,
+    /export async function saveProductImage\(file: File, storeId: string\)/,
+    "saveProductImage harus menerima storeId pembuat berkas"
+  );
+  assert.match(
+    lib,
+    /export function productImageFileBelongsToStore\(/,
+    "lib wajib menyediakan pengecekan kepemilikan berkas"
+  );
+  assert.match(
+    lib,
+    /startsWith\(`\$\{storeId\}-`\)/,
+    "kepemilikan dibaca dari prefiks storeId nama berkas"
+  );
+});
+
+// SEC-010-02: /api/auth/session dulu memakai findFirst tanpa filter saat storeId
+// NULL → SUPER_ADMIN (tanpa tenant) menerima data store tenant sembarang
+// (fail-open). Kini tanpa storeId, store dikembalikan null, bukan store nyata.
+
+test("sesi tanpa storeId mengembalikan store null, bukan tenant sembarang (SEC-010-02)", () => {
+  const session = route("auth/session");
+
+  assert.doesNotMatch(
+    session,
+    /storeId \? \{ id: sessionUser\.storeId \} : undefined/,
+    "findFirst tanpa filter saat storeId NULL = fail-open lintas tenant"
+  );
+  assert.match(
+    session,
+    /sessionUser\.storeId\s*\?\s*await prisma\.store\.findUnique\(\{\s*where: \{ id: sessionUser\.storeId \}/,
+    "store hanya diambil bila sesi benar-benar terikat tenant"
+  );
+  assert.match(
+    session,
+    /store: store\s*\?\s*\{/,
+    "tanpa tenant, objek store harus null (bukan store tenant sembarang)"
+  );
+  assert.match(
+    session,
+    /storeName: sessionUser\.storeName \?\? store\?\.name \?\? null/,
+    "storeName tidak boleh diisi store tenant saat sesi tanpa storeId"
+  );
+});
+
+// ── Regresi SEC-010-05: penghapusan gambar produk lintas-tenant ───────────────
+// SEC-010-01 hanya menggerbangi DELETE /api/uploads/products. Jalur produk
+// (POST, PUT, DELETE /api/products*) menyimpan `image` apa adanya lalu menghapus
+// berkas lama via deleteProductImageByUrl TANPA memeriksa kepemilikan, sehingga
+// tenant yang tahu URL berkas tenant lain bisa menghapusnya. Tes berikut mengunci
+// gerbang tulis + gerbang hapus (perilaku), bukan sekadar bentuk sumber.
+
+test("nilai image produk hanya sah bila null atau berkas milik store pemanggil (SEC-010-05)", () => {
+  const storeA = "cmwt6tpj500bso45ajpii52yp";
+  const storeB = "cmwt6tiz90023o45apoic0xpv";
+  const ownA = `/uploads/products/${storeA}-kopi-1111-2222-3333-444455556666.jpg`;
+  const foreignB = `/uploads/products/${storeB}-teh-9999-8888-7777-666655554444.jpg`;
+
+  // null/kosong = tidak ada gambar → sah
+  assert.equal(productImageUrlAllowedForStore(null, storeA), true);
+  assert.equal(productImageUrlAllowedForStore(undefined, storeA), true);
+  assert.equal(productImageUrlAllowedForStore("", storeA), true);
+
+  // berkas milik store sendiri → sah
+  assert.equal(productImageUrlAllowedForStore(ownA, storeA), true);
+
+  // berkas store lain, URL di luar /uploads/products/, berkas legacy tanpa
+  // prefiks storeId, dan sesi tanpa tenant → SEMUA ditolak.
+  assert.equal(productImageUrlAllowedForStore(foreignB, storeA), false);
+  assert.equal(productImageUrlAllowedForStore(ownA, storeB), false);
+  assert.equal(
+    productImageUrlAllowedForStore("https://contoh.test/x.jpg", storeA),
+    false
+  );
+  assert.equal(
+    productImageUrlAllowedForStore(
+      "/uploads/products/oip-0d84d5a1-2d34-426b-92e0-bb08dc555d58.jpg",
+      storeA
+    ),
+    false
+  );
+  assert.equal(productImageUrlAllowedForStore(ownA, null), false);
+
+  // kepemilikan sesungguhnya dibaca dari prefiks storeId nama berkas
+  assert.equal(productImageFileBelongsToStore(ownA, storeA), true);
+});
+
+test("validator produk menolak URL gambar di luar /uploads/products/ (SEC-010-05)", () => {
+  const base = {
+    name: "Produk Uji",
+    sku: "SKU-SEC-010-05",
+    unit: "pcs",
+    categoryId: "cat_uji",
+  };
+
+  // URL bebas / eksternal tidak boleh lolos bentuk skema
+  for (const bad of [
+    "https://contoh.test/x.jpg",
+    "javascript:alert(1)",
+    "/etc/passwd",
+    "/uploads/products/../x.jpg",
+    "data:image/png;base64,AAAA",
+  ]) {
+    assert.equal(
+      createProductSchema.safeParse({ ...base, image: bad }).success,
+      false,
+      `image tidak sah harus ditolak: ${bad}`
+    );
+  }
+
+  // bentuk berkas upload yang sah diterima (kepemilikan dicek terpisah di route)
+  assert.equal(
+    createProductSchema.safeParse({
+      ...base,
+      image: "/uploads/products/cmwt6tpj500bso45ajpii52yp-kopi-abc123.jpg",
+    }).success,
+    true
+  );
+  // null dan kosong sah (produk tanpa gambar)
+  assert.equal(createProductSchema.safeParse({ ...base, image: null }).success, true);
+  assert.equal(createProductSchema.safeParse({ ...base, image: "" }).success, true);
+});
+
+test("route produk menjaga image & penghapusan berkas milik sendiri (SEC-010-05)", () => {
+  const create = route("products");
+  const update = route("products/[id]");
+
+  // POST & PUT memverifikasi kepemilikan nilai `image` sebelum disimpan.
+  for (const [method, src] of [
+    ["POST /api/products", create],
+    ["PUT /api/products/[id]", update],
+  ] as const) {
+    assert.match(
+      src,
+      /if \(!productImageUrlAllowedForStore\(data\.image, scope\.storeId\)\)/,
+      `${method}: image lintas-tenant wajib ditolak sebelum disimpan`
+    );
+  }
+
+  // Penghapusan berkas lama (PUT ganti gambar & DELETE produk) hanya untuk
+  // berkas milik pemanggil — dua gerbang kepemilikan di route [id].
+  const ownershipGuards =
+    update.match(
+      /productImageFileBelongsToStore\(existingProduct\.image, scope\.storeId\)/g
+    ) ?? [];
+  assert.ok(
+    ownershipGuards.length >= 2,
+    "PUT ganti gambar & DELETE produk wajib memeriksa kepemilikan sebelum menghapus"
+  );
+  // Tak ada pemanggilan deleteProductImageByUrl(existingProduct.image) yang
+  // berdiri di luar gerbang kepemilikan.
+  assert.doesNotMatch(
+    update,
+    /if \(existingProduct\.image && existingProduct\.image !== product\.image\) \{/
+  );
+  assert.doesNotMatch(update, /if \(existingProduct\.image\) \{\s*try \{/);
 });

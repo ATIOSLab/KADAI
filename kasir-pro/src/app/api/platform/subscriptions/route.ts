@@ -15,6 +15,7 @@ export async function GET(request: NextRequest) {
     }
 
     const stores = await prisma.store.findMany({
+      where: { isDemo: false },
       select: {
         id: true,
         name: true,

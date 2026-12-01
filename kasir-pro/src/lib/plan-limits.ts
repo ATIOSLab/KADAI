@@ -69,7 +69,7 @@ export async function checkOutletLimit(
   }
 
   const count = await prisma.outlet.count({
-    where: { storeId, isDemo: false }, // row demo tidak dihitung — kuota untuk data operasional asli
+    where: { storeId, isDemo: false, isActive: true }, // hanya cabang aktif & operasional asli
   });
   if (count + additional > limits.maxOutlets) {
     return {
@@ -93,7 +93,7 @@ export async function checkUserLimit(
   }
 
   const count = await prisma.user.count({
-    where: { storeId, isDemo: false }, // row demo tidak dihitung — kuota untuk akun operasional asli
+    where: { storeId, isDemo: false, isActive: true }, // hanya akun aktif & operasional asli
   });
   if (count + additional > limits.maxUsers) {
     return {
@@ -118,9 +118,9 @@ export async function checkProductLimit(
     return { allowed: true };
   }
 
-  // Kuota dihitung per tenant (produk milik store ini saja); row demo/global tidak dihitung
+  // Kuota dihitung per tenant (produk aktif milik store ini saja); row demo/global tidak dihitung
   const count = await prisma.product.count({
-    where: { isDemo: false, ...(storeId ? { storeId } : {}) },
+    where: { isDemo: false, isActive: true, ...(storeId ? { storeId } : {}) },
   });
   if (count + additional > limits.maxProducts) {
     return {

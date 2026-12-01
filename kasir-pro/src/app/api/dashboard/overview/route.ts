@@ -56,6 +56,18 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    if (startDate && endDate) {
+      const diffDays =
+        (Date.parse(`${endDate}T00:00:00Z`) - Date.parse(`${startDate}T00:00:00Z`)) /
+        86_400_000;
+      if (!Number.isFinite(diffDays) || diffDays > 366) {
+        return NextResponse.json(
+          { error: "Rentang tanggal dashboard maksimal 366 hari" },
+          { status: 400 }
+        );
+      }
+    }
+
     const overview = await getDashboardOverview({
       startDateLocal: startDate,
       endDateLocal: endDate,

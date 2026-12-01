@@ -30,11 +30,23 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Meja tidak ditemukan atau kode QR tidak valid" }, { status: 404 });
     }
 
-    // Get store settings milik tenant pemilik meja
+    // KD-P6 / R-067 — FAIL-CLOSED: meja tanpa cabang (atau cabang tanpa storeId)
+    // tidak punya tenant yang jelas. Sebelumnya kueri produk memakai storeId =
+    // null sehingga menyajikan semua produk tanpa scope lintas toko (43 baris).
+    // Tanpa cabang, jalur QR tidak melayani katalog; walk-in ditangani kasir.
     const storeId = table.outlet?.storeId ?? null;
-    const store = storeId
-      ? await prisma.store.findUnique({ where: { id: storeId } })
-      : null;
+    if (!storeId) {
+      return NextResponse.json(
+        {
+          error:
+            "Meja ini belum terhubung ke cabang, jadi menu tidak tersedia. Pindai QR meja yang terdaftar pada cabang, atau pesan melalui kasir.",
+        },
+        { status: 400 }
+      );
+    }
+
+    // Get store settings milik tenant pemilik meja
+    const store = await prisma.store.findUnique({ where: { id: storeId } });
 
     // Tarif yang dipakai meja ini HARUS sama dengan tarif yang dipakai checkout:
     // tarif cabang menang atas tarif toko (halaman Cabang yang mengaturnya).

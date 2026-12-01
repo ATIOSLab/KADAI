@@ -281,11 +281,23 @@ export async function runDemoSeeding() {
 
     let mainOutletId: string | undefined;
     for (const out of cluster.outlets) {
-      const o = await prisma.outlet.upsert({
+      // Cegah pembajakan cabang milik tenant produksi yang kebetulan memakai kode sama:
+      // hanya klaim/perbarui outlet yang memang milik tenant demo ini atau bertanda isDemo.
+      const existingByCode = await prisma.outlet.findUnique({
         where: { code: out.code },
-        update: { name: out.name, address: out.address, phone: out.phone, isMain: out.isMain, isDemo: true, storeId: tenantId },
-        create: { name: out.name, code: out.code, address: out.address, phone: out.phone, isMain: out.isMain, isDemo: true, storeId: tenantId },
+        select: { id: true, isDemo: true, storeId: true },
       });
+      if (existingByCode && !existingByCode.isDemo && existingByCode.storeId !== tenantId) {
+        continue;
+      }
+      const o = existingByCode
+        ? await prisma.outlet.update({
+            where: { id: existingByCode.id },
+            data: { name: out.name, address: out.address, phone: out.phone, isMain: out.isMain, isDemo: true, storeId: tenantId },
+          })
+        : await prisma.outlet.create({
+            data: { name: out.name, code: out.code, address: out.address, phone: out.phone, isMain: out.isMain, isDemo: true, storeId: tenantId },
+          });
       if (out.isMain || !mainOutletId) {
         mainOutletId = o.id;
       }

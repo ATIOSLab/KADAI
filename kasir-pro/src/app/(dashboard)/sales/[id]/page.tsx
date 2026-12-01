@@ -23,6 +23,7 @@ import { apiFetch, ApiError } from "@/lib/api";
 import { useSessionUser } from "@/hooks/use-session-user";
 import { SupervisorPinDialog } from "@/components/shared/supervisor-pin-dialog";
 import { ThermalReceipt } from "@/components/shared/thermal-receipt";
+import { describeTaxType } from "@/lib/tax-labels";
 import { Receipt, ArrowLeft, XCircle, Loader2, Printer, FileText } from "lucide-react";
 import Link from "next/link";
 import { thermalPrinter } from "@/lib/escpos/driver";
@@ -38,7 +39,7 @@ const paymentLabels: Record<string, string> = {
 interface BatchAllocation {
   id: string;
   quantity: number;
-  costPrice: number;
+  costPrice?: number;
   sellingPrice: number;
   productBatch: { batchNumber: string };
 }
@@ -75,7 +76,15 @@ interface SaleDetail {
   voidedAt: string | null;
   createdAt: string;
   cashier: { id: string; name: string; email: string; role: string } | null;
-  outlet?: { id: string; name: string; address?: string | null; phone?: string | null } | null;
+  store?: { id: string; name: string; taxType?: string | null; taxRate?: number | string | null } | null;
+  outlet?: {
+    id: string;
+    name: string;
+    address?: string | null;
+    phone?: string | null;
+    taxType?: string | null;
+    taxRate?: number | string | null;
+  } | null;
   table?: { tableNo: string } | null;
   items: SaleItemDetail[];
 }
@@ -156,8 +165,12 @@ export default function SaleDetailPage({
       setSupervisorPin(null);
       setLoading(true);
       setError(null);
-      const res = await apiFetch<{ data: SaleDetail }>(`/api/sales/${id}`);
-      setSale(res.data);
+      try {
+        const res = await apiFetch<{ data: SaleDetail }>(`/api/sales/${id}`);
+        setSale(res.data);
+      } catch {
+        toast.warning("Transaksi sudah dibatalkan, namun gagal memuat ulang tampilan. Muat ulang halaman.");
+      }
     } catch (err) {
       const message =
         err instanceof ApiError ? err.message : "Gagal membatalkan transaksi";
@@ -247,13 +260,21 @@ export default function SaleDetailPage({
     }
   };
 
+  const receiptStoreName = sale.store?.name || "KADAI";
+  const receiptOutletName = sale.outlet?.name || receiptStoreName;
+  const receiptTaxLabel = sale.outlet?.taxType
+    ? describeTaxType(sale.outlet.taxType, sale.outlet.taxRate)
+    : sale.store?.taxType
+      ? describeTaxType(sale.store.taxType, sale.store.taxRate)
+      : "Pajak";
+
   const handlePrint = async () => {
     if (thermalPrinter.config.type !== "none") {
       try {
         toast.loading("Mencetak langsung ke printer ESC/POS...", { id: "print-sale" });
         await thermalPrinter.printReceipt({
-          storeName: "KADAI",
-          outletName: sale.outlet?.name || "KADAI",
+          storeName: receiptStoreName,
+          outletName: receiptOutletName,
           outletAddress: sale.outlet?.address || null,
           outletPhone: sale.outlet?.phone || null,
           tableNo: sale.table?.tableNo || null,
@@ -272,6 +293,7 @@ export default function SaleDetailPage({
           discountAmount: Number(sale.discountAmount),
           serviceCharge: serviceChargeAmount,
           taxAmount: taxAmount,
+          taxLabel: receiptTaxLabel,
           roundingAmount: roundingAmount,
           totalAmount: Number(sale.totalAmount),
           paymentType: sale.paymentType,
@@ -376,8 +398,11 @@ export default function SaleDetailPage({
                             key={allocation.id}
                             className="text-[10px] font-mono text-text-muted"
                           >
-                            {allocation.productBatch.batchNumber} ({allocation.quantity}x @{" "}
-                            {formatCurrency(Number(allocation.costPrice))})
+                            {allocation.productBatch.batchNumber} ({allocation.quantity}x
+                            {user?.role !== "CASHIER" && allocation.costPrice !== undefined
+                              ? ` @ ${formatCurrency(Number(allocation.costPrice))}`
+                              : ""}
+                            )
                           </p>
                         ))}
                       </td>
@@ -394,13 +419,13 @@ export default function SaleDetailPage({
             <CardTitle>Ringkasan</CardTitle>
           </CardHeader>
           <CardContent className="space-y-3">
-            <div className="flex justify-between text-sm">
-              <span>Kasir</span>
-              <span className="font-bold">{sale.cashier?.name || "-"}</span>
+            <div className="flex items-start justify-between gap-4 text-sm">
+              <span className="shrink-0 text-muted-foreground">Kasir</span>
+              <span className="font-bold text-right">{sale.cashier?.name || "-"}</span>
             </div>
-            <div className="flex justify-between text-sm">
-              <span>Pelanggan</span>
-              <span className="font-bold">{sale.customerName || "Umum"}</span>
+            <div className="flex items-start justify-between gap-4 text-sm">
+              <span className="shrink-0 text-muted-foreground">Pelanggan</span>
+              <span className="font-bold text-right">{sale.customerName || "Umum"}</span>
             </div>
             <div className="flex justify-between text-sm">
               <span>Pembayaran</span>
@@ -551,8 +576,8 @@ export default function SaleDetailPage({
           </DialogHeader>
           <div className="py-2 max-h-[65vh] overflow-y-auto neo-scrollbar">
             <ThermalReceipt
-              storeName="KADAI"
-              outletName={sale.outlet?.name || "KADAI"}
+              storeName={receiptStoreName}
+              outletName={receiptOutletName}
               outletAddress={sale.outlet?.address || null}
               outletPhone={sale.outlet?.phone || null}
               tableNo={sale.table?.tableNo || null}
@@ -571,6 +596,7 @@ export default function SaleDetailPage({
               discountAmount={Number(sale.discountAmount)}
               serviceCharge={serviceChargeAmount}
               taxAmount={taxAmount}
+              taxLabel={receiptTaxLabel}
               roundingAmount={roundingAmount}
               totalAmount={Number(sale.totalAmount)}
               paymentType={sale.paymentType}
@@ -590,7 +616,7 @@ export default function SaleDetailPage({
             <Button
               onClick={() => {
                 setShowReceiptPreview(false);
-                setTimeout(() => window.print(), 100);
+                setTimeout(() => void handlePrint(), 100);
               }}
             >
               <Printer className="w-4 h-4 mr-1.5" /> Cetak Struk
@@ -601,8 +627,8 @@ export default function SaleDetailPage({
 
       {/* Hidden Isolated Thermal Print Engine */}
       <ThermalReceipt
-        storeName="KADAI"
-        outletName={sale.outlet?.name || "KADAI"}
+        storeName={receiptStoreName}
+        outletName={receiptOutletName}
         outletAddress={sale.outlet?.address || null}
         outletPhone={sale.outlet?.phone || null}
         tableNo={sale.table?.tableNo || null}
@@ -621,6 +647,7 @@ export default function SaleDetailPage({
         discountAmount={Number(sale.discountAmount)}
         serviceCharge={serviceChargeAmount}
         taxAmount={taxAmount}
+        taxLabel={receiptTaxLabel}
         roundingAmount={roundingAmount}
         totalAmount={Number(sale.totalAmount)}
         paymentType={sale.paymentType}

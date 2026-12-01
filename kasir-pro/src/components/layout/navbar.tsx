@@ -3,15 +3,17 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useTheme } from "next-themes";
 import {
   CalendarDays,
   LogOut,
   Menu,
+  Moon,
   PanelLeft,
-  Search,
   Settings,
   ShoppingCart,
   Store,
+  Sun,
   User,
   X,
 } from "lucide-react";
@@ -27,16 +29,16 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Input } from "@/components/ui/input";
 import { navigationSections, isActivePath } from "@/components/layout/navigation";
+import { getDefaultPathForRole } from "@/lib/rbac";
 import { useLogout } from "@/hooks/use-logout";
 import { cn } from "@/lib/utils";
-import type { SessionUser } from "@/lib/session";
+import type { ClientSessionUser } from "@/hooks/use-session-user";
 
 interface NavbarProps {
   sidebarCollapsed: boolean;
   onToggleSidebar: () => void;
-  currentUser: SessionUser | null;
+  currentUser: ClientSessionUser | null;
 }
 
 export function Navbar({
@@ -47,6 +49,11 @@ export function Navbar({
   const pathname = usePathname();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { logout, isPending } = useLogout();
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const isDark = mounted && resolvedTheme === "dark";
+  const logoVariant = isDark ? "on-dark" : "on-light";
   // Tanggal dirender hanya setelah mount: nilai yang dihitung saat render awal
   // memakai jam server sementara klien memakai jam browser → hydration mismatch
   // (React error #418) di SEMUA halaman ber-navbar.
@@ -70,12 +77,13 @@ export function Navbar({
       .slice(0, 2)
       .toUpperCase() || "US";
   const roleLabelMap: Record<string, string> = {
+    SUPER_ADMIN: "Super Admin",
     ADMIN: "Owner (Admin)",
     MANAGER: "Manager Cabang",
     CASHIER: "Kasir POS",
     KITCHEN: "Dapur & Bar (KDS)",
     INVENTORY: "Staf Gudang",
-    ACCOUNTANT: "Akuntan SAK EMKM",
+    ACCOUNTANT: "Akuntan",
   };
   const roleLabel = currentUser?.role ? roleLabelMap[currentUser.role] || currentUser.role : "Kasir";
   const canAccessSettings = currentUser?.role === "ADMIN";
@@ -94,7 +102,11 @@ export function Navbar({
           !item.businessTypes ||
           !currentUser?.businessType ||
           item.businessTypes.includes(currentUser.businessType);
-        return matchesRole && matchesBusiness;
+        const matchesCapability =
+          !item.capability ||
+          !currentUser?.capabilities ||
+          currentUser.capabilities[item.capability] !== false;
+        return matchesRole && matchesBusiness && matchesCapability;
       }),
     }))
     .filter((section) => section.items.length > 0);
@@ -114,8 +126,8 @@ export function Navbar({
               >
                 <Menu className="size-5" />
               </button>
-              <Link href="/dashboard" className="flex items-center shrink-0">
-                <KadaiLockup variant="on-light" height={26} />
+              <Link href={getDefaultPathForRole(currentUser?.role)} className="flex items-center shrink-0">
+                <KadaiLockup variant={logoVariant} height={26} priority />
               </Link>
             </div>
 
@@ -123,19 +135,18 @@ export function Navbar({
             <button
               type="button"
               onClick={onToggleSidebar}
-              className="hidden size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground md:inline-flex"
+              className="hidden size-9 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 md:inline-flex"
               aria-label={sidebarCollapsed ? "Buka navigasi" : "Ciutkan navigasi"}
             >
               <PanelLeft className="size-4" />
             </button>
-            <div className="hidden h-4 w-px bg-border lg:block" />
-            <div className="relative w-full max-w-md">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input
-                placeholder="Cari transaksi, menu, persediaan..."
-                className="h-9 rounded-md border-border bg-card pl-9 text-xs shadow-none"
-              />
-            </div>
+
+            {currentUser?.storeName && (
+              <div className="hidden lg:flex items-center gap-1.5 rounded-lg border border-border bg-muted/50 px-2.5 py-1 text-xs font-semibold text-foreground max-w-[260px]">
+                <Store className="size-3.5 shrink-0 text-primary" />
+                <span className="truncate">{currentUser.storeName}</span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -143,6 +154,18 @@ export function Navbar({
               <CalendarDays className="size-3.5 text-primary" />
               <span>{todayLabel}</span>
             </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={() => setTheme(isDark ? "light" : "dark")}
+              aria-label={isDark ? "Beralih ke mode terang" : "Beralih ke mode gelap"}
+              title={isDark ? "Mode Terang" : "Mode Gelap"}
+              className="rounded-lg size-9"
+            >
+              {isDark ? <Sun className="size-4 text-amber-400" /> : <Moon className="size-4" />}
+            </Button>
 
             <NotificationMenu currentUser={currentUser} />
 
@@ -226,8 +249,8 @@ export function Navbar({
             {/* Drawer Header */}
             <div className="flex h-14 items-center justify-between border-b border-border px-4">
               <div className="flex items-center gap-2">
-                <KadaiLockup variant="on-light" height={26} className="h-6 w-auto" />
-                <span className="text-slate-300">•</span>
+                <KadaiLockup variant={logoVariant} height={26} className="h-6 w-auto" />
+                <span className="text-border">•</span>
                 <span className="text-[9px] font-bold text-muted-foreground uppercase tracking-wider font-sans">
                   {roleLabel}
                 </span>
@@ -235,7 +258,7 @@ export function Navbar({
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
-                className="size-8 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted"
+                className="size-10 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                 aria-label="Tutup navigasi"
               >
                 <X className="size-5" />
@@ -257,12 +280,13 @@ export function Navbar({
                         <Link
                           key={item.href}
                           href={item.href}
+                          aria-current={active ? "page" : undefined}
                           onClick={() => setMobileNavOpen(false)}
                           className={cn(
-                            "flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors",
+                            "flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                             active
-                              ? "bg-primary text-primary-foreground font-bold shadow-sm"
-                              : "text-slate-600 hover:bg-muted hover:text-foreground"
+                              ? "bg-primary/10 text-primary font-bold border border-primary/20"
+                              : "text-muted-foreground hover:bg-muted hover:text-foreground border border-transparent"
                           )}
                         >
                           <Icon className="size-4 shrink-0" />
@@ -276,14 +300,21 @@ export function Navbar({
             </div>
 
             {/* Drawer Footer */}
-            <div className="p-4 border-t border-border flex items-center justify-between">
-              <div className="text-xs font-semibold text-slate-800 truncate">
-                {currentUser?.name || "Staf"}
+            <div className="p-4 border-t border-border flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-foreground truncate">
+                  {currentUser?.name || "Staf"}
+                </p>
+                {currentUser?.storeName && (
+                  <p className="text-[11px] font-medium text-muted-foreground truncate">
+                    {currentUser.storeName}
+                  </p>
+                )}
               </div>
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-xs text-destructive hover:text-destructive h-8 px-2"
+                className="text-xs text-destructive hover:text-destructive min-h-10 px-2.5 shrink-0"
                 onClick={() => {
                   setMobileNavOpen(false);
                   logout();

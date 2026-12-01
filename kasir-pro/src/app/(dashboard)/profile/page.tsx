@@ -23,7 +23,7 @@ interface ProfileData {
   id: string;
   name: string;
   email: string;
-  role: "ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN" | "INVENTORY" | "ACCOUNTANT";
+  role: "SUPER_ADMIN" | "ADMIN" | "MANAGER" | "CASHIER" | "KITCHEN" | "INVENTORY" | "ACCOUNTANT";
   isActive: boolean;
   createdAt: string;
   updatedAt: string;
@@ -47,6 +47,7 @@ const dateTimeFormatter = new Intl.DateTimeFormat("id-ID", {
 
 function getRoleLabel(role: ProfileData["role"]) {
   const labels: Record<ProfileData["role"], string> = {
+    SUPER_ADMIN: "Super Admin Platform",
     ADMIN: "Administrator",
     MANAGER: "Manager",
     CASHIER: "Kasir",

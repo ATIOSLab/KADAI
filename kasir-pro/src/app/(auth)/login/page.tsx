@@ -3,13 +3,15 @@
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { Eye, EyeOff, KeyRound, CheckCircle2, Building2 } from "lucide-react";
+import { Eye, EyeOff, KeyRound, CheckCircle2 } from "lucide-react";
 
 import { KadaiLockup } from "@/components/shared/kadai-logo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { apiFetch, ApiError } from "@/lib/api";
+import { getDefaultPathForRole, type AppRole } from "@/lib/rbac";
 
 const DEMO_VERTICALS = [
   {
@@ -157,15 +159,7 @@ function LoginForm() {
   const [demoLoginEmail, setDemoLoginEmail] = useState<string | null>(null);
 
   const homePathByRole = (role?: string) =>
-    role === "CASHIER"
-      ? "/pos"
-      : role === "KITCHEN"
-        ? "/kds"
-        : role === "INVENTORY"
-          ? "/inventory"
-          : role === "ACCOUNTANT"
-            ? "/finance"
-            : "/dashboard";
+    getDefaultPathForRole(role as AppRole | undefined);
 
   const verifyCode = async (codeToVerify: string) => {
     if (!codeToVerify.trim()) return;
@@ -173,20 +167,18 @@ function LoginForm() {
     setDemoCodeError("");
 
     try {
-      const res = await fetch("/api/auth/verify-demo-code", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: codeToVerify }),
-      });
-      const data = await res.json();
-      if (res.ok && data.valid) {
+      const data = await apiFetch<{ valid?: boolean; businessName?: string }>(
+        "/api/auth/verify-demo-code",
+        { method: "POST", body: { code: codeToVerify } }
+      );
+      if (data.valid) {
         setDemoUnlocked(true);
         setDemoBusinessName(data.businessName || "Toko Demo");
       } else {
-        setDemoCodeError(data.error || "Kode akses demo tidak valid");
+        setDemoCodeError("Kode akses demo tidak valid");
       }
-    } catch {
-      setDemoCodeError("Gagal memeriksa kode demo.");
+    } catch (err) {
+      setDemoCodeError(err instanceof ApiError ? err.message : "Gagal memeriksa kode demo.");
     } finally {
       setVerifyingCode(false);
     }
@@ -203,20 +195,14 @@ function LoginForm() {
     setError("");
 
     try {
-      const res = await fetch("/api/auth/demo-login", {
+      const data = await apiFetch<{ data?: { role?: string } }>("/api/auth/demo-login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code: demoCodeInput, email: demoEmail }),
+        body: { code: demoCodeInput, email: demoEmail },
       });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || "Gagal masuk ke demo. Coba lagi.");
-        return;
-      }
       router.push(homePathByRole(data.data?.role));
       router.refresh();
-    } catch {
-      setError("Terjadi kesalahan. Silakan coba lagi.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Terjadi kesalahan. Silakan coba lagi.");
     } finally {
       setDemoLoginEmail(null);
     }
@@ -237,23 +223,15 @@ function LoginForm() {
     setError("");
 
     try {
-      const res = await fetch("/api/auth/login", {
+      const data = await apiFetch<{ data?: { role?: string } }>("/api/auth/login", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password }),
+        body: { email, password },
       });
-
-      const data = await res.json();
-
-      if (!res.ok) {
-        setError(data.error || "Login gagal");
-        return;
-      }
 
       router.push(homePathByRole(data.data?.role));
       router.refresh();
-    } catch {
-      setError("Terjadi kesalahan. Silakan coba lagi.");
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Terjadi kesalahan. Silakan coba lagi.");
     } finally {
       setLoading(false);
     }
@@ -264,18 +242,18 @@ function LoginForm() {
       {/* Logo */}
       <div className="text-center mb-6">
         <Link href="/" className="inline-flex items-center justify-center mb-2 hover:opacity-90 transition-opacity">
-          <KadaiLockup variant="on-light" height={42} />
+          <KadaiLockup variant="on-light" height={42} priority />
         </Link>
-        <p className="text-slate-600 font-medium text-xs mt-1">
+        <p className="text-muted-foreground font-medium text-xs mt-1">
           Masuk ke portal kasir &amp; dashboard operasional Anda
         </p>
       </div>
 
       {/* Login Card */}
-      <Card className="border border-slate-200 shadow-sm bg-white rounded-3xl">
+      <Card className="border border-border shadow-sm bg-card rounded-3xl">
         <CardHeader className="pb-3 pt-6">
           <div className="text-center space-y-1">
-            <h2 className="text-xl font-bold text-slate-950">Selamat Datang</h2>
+            <h1 className="text-xl font-bold text-foreground">Selamat Datang</h1>
             <p className="text-xs text-muted-foreground">
               Masukkan kredensial akun terdaftar
             </p>
@@ -318,7 +296,8 @@ function LoginForm() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 transition-colors"
+                  aria-label={showPassword ? "Sembunyikan password" : "Tampilkan password"}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 transition-colors"
                 >
                   {showPassword ? (
                     <EyeOff className="w-4 h-4" />
@@ -386,7 +365,7 @@ function LoginForm() {
                   <div className="flex items-center justify-between">
                     <span className="text-[11px] font-bold text-emerald-700 flex items-center gap-1">
                       <CheckCircle2 className="size-3.5 text-emerald-600" />
-                      Akses Demo Terbuka ({DEMO_VERTICALS.length} Vertikal Bisnis)
+                      Akses Demo Terbuka ({demoBusinessName ? `${demoBusinessName} · ` : ""}{DEMO_VERTICALS.length} Vertikal Bisnis)
                     </span>
                     <button
                       type="button"

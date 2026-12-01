@@ -82,14 +82,14 @@ export function CashMovementDialog({
 
       await apiFetch("/api/finance", {
         method: "POST",
-        body: JSON.stringify({
+        body: {
           amount: numAmount,
           direction,
           categoryId: targetCategory.id,
           title: fullTitle,
           notes: notes ? `${notes} (Pemegang: ${walletLabel})` : `Pencatatan kasir via ${walletLabel}`,
           entryDate: new Date().toISOString(),
-        }),
+        },
       });
 
       toast.success(

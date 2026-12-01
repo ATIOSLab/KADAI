@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import type { AppRole } from "@/lib/rbac";
 import { typesWithModule } from "@/lib/business-catalog";
+import type { CapabilityKey } from "@/lib/capabilities";
 
 export interface NavigationItem {
   href: string;
@@ -34,6 +35,7 @@ export interface NavigationItem {
   icon: LucideIcon;
   roles?: AppRole[];
   businessTypes?: string[]; // Filter sesuai vertikal bisnis toko
+  capability?: CapabilityKey; // Filter sesuai kapabilitas modular tenant
 }
 
 export interface NavigationSection {
@@ -49,11 +51,11 @@ export interface PageMeta {
 }
 export const navigationSections: NavigationSection[] = [
   {
-    label: "Operasional & Transaksi",
+    label: "Operasional",
     items: [
       {
         href: "/dashboard",
-        label: "Dashboard Eksekutif",
+        label: "Dashboard",
         shortLabel: "Dashboard",
         description: "Ringkasan KPI bisnis, omzet harian, dan metrik operasional.",
         icon: LayoutDashboard,
@@ -61,20 +63,21 @@ export const navigationSections: NavigationSection[] = [
       },
       {
         href: "/pos",
-        label: "Point of Sale (POS)",
+        label: "Kasir (POS)",
         shortLabel: "Kasir",
-        description: "Terminal kasir cepat, kalkulasi pajak, dan cetak struk.",
+        description: "Terminal kasir cepat, pembayaran, dan cetak struk.",
         icon: ShoppingCart,
         roles: ["ADMIN", "MANAGER", "CASHIER"],
       },
       {
         href: "/tables",
-        label: "Meja & QR Self-Order",
+        label: "Meja & QR",
         shortLabel: "Meja",
-        description: "Manajemen tata letak meja dan tautan menu QR mandiri.",
+        description: "Manajemen tata letak meja dan tautan menu QR.",
         icon: QrCode,
         roles: ["ADMIN", "MANAGER"],
         businessTypes: typesWithModule("tables"),
+        capability: "tableManagement",
       },
       {
         href: "/catering",
@@ -84,154 +87,160 @@ export const navigationSections: NavigationSection[] = [
         icon: CalendarClock,
         roles: ["ADMIN", "MANAGER", "CASHIER"],
         businessTypes: typesWithModule("catering"),
+        capability: "cateringBooking",
       },
       {
         href: "/kds",
-        label: "Kitchen Display (KDS)",
+        label: "Layar Dapur (KDS)",
         shortLabel: "Dapur",
-        description: "Layar monitor antrean tiket dapur dan bar real-time.",
+        description: "Antrean pesanan dapur dan bar real-time.",
         icon: ChefHat,
         roles: ["ADMIN", "MANAGER", "KITCHEN"],
         businessTypes: typesWithModule("kds"),
+        capability: "kitchenDisplay",
       },
       {
         href: "/laundry",
-        label: "Work Order Laundry",
+        label: "Order Laundry",
         shortLabel: "Laundry",
-        description: "Work order pencucian satuan & kiloan dengan proses pelacakan.",
+        description: "Order pencucian satuan & kiloan dengan pelacakan status.",
         icon: Shirt,
         roles: ["ADMIN", "MANAGER", "CASHIER"],
         businessTypes: typesWithModule("laundry"),
+        capability: "laundryWorkOrder",
       },
     ],
   },
   {
-    label: "Katalog & Rantai Pasok",
+    label: "Produk & Stok",
     items: [
       {
         href: "/products",
-        label: "Produk & Resep (BOM)",
+        label: "Produk",
         shortLabel: "Produk",
-        description: "Katalog produk, SKU, varian, dan Bill of Materials.",
+        description: "Katalog produk, harga, SKU, dan resep bahan baku (bila aktif).",
         icon: Package,
         roles: ["ADMIN", "MANAGER", "INVENTORY"],
       },
       {
         href: "/units",
-        label: "Satuan & Kemasan",
+        label: "Satuan",
         shortLabel: "Satuan",
-        description: "Daftar satuan produk: ganti nama, lihat pemakaian, dan hapus satuan yang tidak terpakai.",
+        description: "Master satuan produk untuk kasir dan stok.",
         icon: Ruler,
         roles: ["ADMIN", "MANAGER", "INVENTORY"],
       },
       {
         href: "/inventory",
-        label: "Persediaan & Multi-Batch",
+        label: "Persediaan",
         shortLabel: "Stok",
-        description: "Pelacakan stok multi-batch (FIFO, FEFO, Average), kartu mutasi, dan restock.",
+        description: "Pantau stok tersedia, restock, penyesuaian, dan batch (bila aktif).",
         icon: Warehouse,
         roles: ["ADMIN", "MANAGER", "INVENTORY"],
       },
       {
         href: "/inventory/transfers",
-        label: "Transfer Stok Antar Cabang",
+        label: "Transfer Stok",
         shortLabel: "Transfer",
-        description: "Distribusi stok dari gudang/dapur pusat ke cabang gerai & booth.",
+        description: "Perpindahan stok antar cabang atau dari gudang pusat.",
         icon: ArrowLeftRight,
         roles: ["ADMIN", "MANAGER", "INVENTORY"],
+        capability: "stockTransfer",
       },
       {
         href: "/suppliers",
-        label: "Pemasok & Vendor",
+        label: "Pemasok",
         shortLabel: "Pemasok",
-        description: "Direktori vendor, histori pasokan, dan kontak pengadaan.",
+        description: "Daftar pemasok dan riwayat pasokan barang.",
         icon: Truck,
         roles: ["ADMIN", "MANAGER", "INVENTORY"],
       },
     ],
   },
   {
-    label: "Pelanggan & CRM",
+    label: "Pelanggan",
     items: [
       {
         href: "/customers",
-        label: "Pelanggan & Loyalitas",
-        shortLabel: "Member",
-        description: "Database pelanggan, tier keanggotaan, dan poin reward.",
+        label: "Pelanggan",
+        shortLabel: "Pelanggan",
+        description: "Data pelanggan, riwayat belanja, dan poin loyalitas (opsional).",
         icon: Users,
         roles: ["ADMIN", "MANAGER", "CASHIER"],
       },
     ],
   },
   {
-    label: "Keuangan & Analitik",
+    label: "Keuangan & Laporan",
     items: [
       {
         href: "/sales",
-        label: "Histori Penjualan",
+        label: "Penjualan",
         shortLabel: "Penjualan",
-        description: "Audit invoice, rincian pembayaran, dan kontrol void.",
+        description: "Riwayat transaksi, rincian pembayaran, cetak struk, dan pembatalan.",
         icon: Receipt,
         roles: ["ADMIN", "MANAGER", "CASHIER", "ACCOUNTANT"],
       },
       {
-              href: "/shifts",
-              label: "Shift & Rekonsiliasi Kas",
-              shortLabel: "Shift",
-              description: "Riwayat laci kasir: modal awal, kas fisik, selisih, dan Z-Report.",
-              icon: Wallet,
-              roles: ["ADMIN", "MANAGER", "CASHIER"],
-            },
-            {
-              href: "/reports",
+        href: "/shifts",
+        label: "Shift Kasir",
+        shortLabel: "Shift",
+        description: "Riwayat laci kasir: modal awal, kas fisik, selisih, dan Z-Report.",
+        icon: Wallet,
+        roles: ["ADMIN", "MANAGER", "CASHIER"],
+        capability: "cashierShift",
+      },
+      {
+        href: "/reports",
         label: "Laporan Bisnis",
         shortLabel: "Laporan",
-        description: "Analisis pendapatan, margin kotor, dan tren produk terlaris.",
+        description: "Analisis penjualan, margin kotor, dan produk terlaris.",
         icon: BarChart3,
         roles: ["ADMIN", "MANAGER", "ACCOUNTANT"],
       },
       {
         href: "/finance",
-        label: "Buku Kas & Keuangan",
-        shortLabel: "Keuangan",
-        description: "Pantau arus kas (cash flow), laba bersih, dan ledger kas.",
+        label: "Buku Kas",
+        shortLabel: "Buku Kas",
+        description: "Catatan uang masuk, pengeluaran operasional, dan arus kas.",
         icon: CircleDollarSign,
         roles: ["ADMIN", "MANAGER", "ACCOUNTANT"],
       },
       {
         href: "/finance/tax",
-        label: "Pajak & SAK EMKM",
+        label: "Rekap Pajak",
         shortLabel: "Pajak",
-        description: "Kepatuhan PPN 11%, PB1/PBJT 10%, dan PPh Final UMKM 0.5%.",
+        description: "Rekap pajak transaksi (PBJT/PPN) dan simulasi indikatif PPh UMKM.",
         icon: Scale,
         roles: ["ADMIN", "MANAGER", "ACCOUNTANT"],
+        capability: "taxReport",
       },
     ],
   },
   {
-    label: "Sistem & Multi-Cabang",
+    label: "Pengaturan",
     items: [
       {
         href: "/outlets",
-        label: "Cabang & Outlet",
+        label: "Cabang",
         shortLabel: "Cabang",
-        description: "Pengaturan multi-cabang, kode fiskal, dan service charge.",
+        description: "Pengaturan lokasi cabang, tarif pajak per cabang, dan operasional.",
         icon: Building,
         roles: ["ADMIN", "MANAGER"],
       },
       {
         href: "/activity-log",
-        label: "Audit Trail & Log",
+        label: "Log Aktivitas",
         shortLabel: "Audit",
-        description: "Rekam jejak aktivitas sistem dan otorisasi supervisor.",
+        description: "Rekam jejak aktivitas staf dan otorisasi supervisor.",
         icon: ScrollText,
         roles: ["ADMIN", "MANAGER"],
       },
       {
         href: "/settings",
-        label: "Pengaturan Sistem",
+        label: "Pengaturan",
         shortLabel: "Pengaturan",
-        description: "Konfigurasi toko, akun staf, dan hak akses RBAC.",
+        description: "Profil toko, pajak & biaya layanan, modul fitur, dan akun staf.",
         icon: Settings,
         roles: ["ADMIN"],
       },
@@ -300,38 +309,33 @@ export const navigationSections: NavigationSection[] = [
   },
 ];
 
-export const bottomTabs = [
-  navigationSections[0].items[0], // Dashboard
-  navigationSections[0].items[1], // POS
-  navigationSections[1].items[0], // Produk
-  navigationSections[3].items[0], // Penjualan
-  navigationSections[3].items[1], // Laporan
-];
+const allNavigationItems = navigationSections.flatMap((section) => section.items);
 
-export function getBottomTabsForRole(role?: AppRole) {
+function findNavItems(hrefs: string[]): NavigationItem[] {
+  return hrefs
+    .map((href) => allNavigationItems.find((item) => item.href === href))
+    .filter((item): item is NavigationItem => Boolean(item));
+}
+
+export const bottomTabs: NavigationItem[] = findNavItems([
+  "/dashboard",
+  "/pos",
+  "/products",
+  "/sales",
+  "/reports",
+]);
+
+export function getBottomTabsForRole(role?: AppRole): NavigationItem[] {
   switch (role) {
     case "INVENTORY":
-      return [
-        navigationSections[1].items[0], // Produk
-        navigationSections[1].items[1], // Persediaan
-        navigationSections[1].items[2], // Transfer
-        navigationSections[1].items[3], // Pemasok
-      ];
+      return findNavItems(["/products", "/inventory", "/inventory/transfers", "/suppliers"]);
     case "ACCOUNTANT":
-      return [
-        navigationSections[3].items[0], // Penjualan
-        navigationSections[3].items[1], // Laporan
-        navigationSections[3].items[2], // Keuangan
-        navigationSections[3].items[3], // Pajak
-      ];
+      return findNavItems(["/sales", "/reports", "/finance", "/finance/tax"]);
     case "CASHIER":
     case "KITCHEN":
       return [];
     case "SUPER_ADMIN":
-      return [
-        navigationSections[5].items[0], // Platform Dashboard
-        navigationSections[5].items[1], // Akun Owner
-      ];
+      return findNavItems(["/platform", "/platform/owners", "/platform/subscriptions"]);
     default:
       return bottomTabs;
   }
@@ -476,17 +480,83 @@ const pageMetaMap: Record<string, PageMeta> = {
     section: "Platform KADAI",
     eyebrow: "Super Admin",
   },
+  "/catering": {
+    title: "Pesanan Catering",
+    description: "Booking acara terjadwal, uang muka (DP), sisa tagihan, dan jadwal produksi.",
+    section: "Operasional & Transaksi",
+    eyebrow: "Catering & Pra-Order",
+  },
+  "/laundry": {
+    title: "Antrean & Stasiun Laundry",
+    description: "Pantau status pencucian, pengeringan, setrika, dan rak siap ambil.",
+    section: "Operasional & Transaksi",
+    eyebrow: "Operasional Laundry",
+  },
+  "/units": {
+    title: "Satuan & Kemasan",
+    description: "Daftar satuan produk bawaan platform dan satuan kustom toko.",
+    section: "Katalog & Rantai Pasok",
+    eyebrow: "Katalog & Rantai Pasok",
+  },
+  "/products/new": {
+    title: "Tambah Produk Baru",
+    description: "Tambahkan produk baru lengkap dengan SKU, harga jual, dan kategori.",
+    section: "Katalog & Rantai Pasok",
+    eyebrow: "Katalog Produk",
+  },
+  "/inventory/restock": {
+    title: "Restock & Penerimaan Batch",
+    description: "Catat penerimaan stok masuk baru beserta pemasok, HPP, dan tanggal kedaluwarsa.",
+    section: "Katalog & Rantai Pasok",
+    eyebrow: "Persediaan & Multi-Batch",
+  },
+  "/inventory/adjustments": {
+    title: "Penyesuaian Stok",
+    description: "Koreksi stok selisih opname, barang rusak, atau penyusutan dengan jejak audit.",
+    section: "Katalog & Rantai Pasok",
+    eyebrow: "Persediaan & Multi-Batch",
+  },
+  "/demo-requests": {
+    title: "Permohonan Demo (Leads)",
+    description: "Kelola prospek pengajuan akses demo dan aktivasi workspace calon tenant.",
+    section: "Platform KADAI",
+    eyebrow: "Operator Platform",
+  },
+  "/referrals": {
+    title: "Mitra Referral & Afiliasi",
+    description: "Kelola mitra referral, prospek komisi, dan jadwal pencairan payout.",
+    section: "Platform KADAI",
+    eyebrow: "Operator Platform",
+  },
 
 };
 
-const allNavigationItems = navigationSections.flatMap((section) => section.items);
+const navHrefs = allNavigationItems.map((item) => item.href);
 
 export function isActivePath(pathname: string, href: string) {
   if (href === "/pos") {
     return pathname === href;
   }
 
-  return pathname === href || pathname.startsWith(`${href}/`);
+  if (pathname === href) {
+    return true;
+  }
+
+  if (!pathname.startsWith(`${href}/`)) {
+    return false;
+  }
+
+  // Avoid highlighting a parent nav item (e.g. /platform, /finance, /inventory)
+  // when a more specific sibling nav item (e.g. /platform/owners, /finance/tax,
+  // /inventory/transfers) matches the current pathname.
+  const hasMoreSpecificSibling = navHrefs.some(
+    (other) =>
+      other !== href &&
+      other.startsWith(`${href}/`) &&
+      (pathname === other || pathname.startsWith(`${other}/`))
+  );
+
+  return !hasMoreSpecificSibling;
 }
 
 export function getPageMeta(pathname: string): PageMeta {

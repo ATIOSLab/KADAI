@@ -1,10 +1,12 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUserFromRequest } from "@/lib/session";
 import { jsonOk, jsonError, handleApiError } from "@/lib/api-response";
 import { logActivity } from "@/lib/activity-logger";
 import { INVENTORY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { resolveTenantScope } from "@/lib/tenant-scope";
+import { checkProductLimit, checkSkuLimit } from "@/lib/plan-limits";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 
 // Schema item batch import
@@ -21,7 +23,10 @@ const importItemSchema = z.object({
 });
 
 const batchImportPayloadSchema = z.object({
-  products: z.array(importItemSchema).min(1, "Minimal 1 produk untuk diimpor"),
+  products: z
+    .array(importItemSchema)
+    .min(1, "Minimal 1 produk untuk diimpor")
+    .max(500, "Maksimal 500 produk per satu kali impor"),
   defaultUnit: z.string().default("pcs"),
   // Cabang tempat stok awal masuk (opsional). Tanpa ini stok awal tersimpan
   // tanpa cabang sehingga tidak bisa dijual di cabang mana pun.
@@ -47,6 +52,16 @@ export async function POST(request: NextRequest) {
 
     const body = await request.json();
     const validated = batchImportPayloadSchema.parse(body);
+
+    // Kuota paket langganan: cegah bypass batas produk/SKU lewat impor massal
+    const productLimit = await checkProductLimit(scope.storeId, validated.products.length);
+    if (!productLimit.allowed) {
+      return jsonError(productLimit.message, 403);
+    }
+    const skuLimit = await checkSkuLimit(scope.storeId, validated.products.length);
+    if (!skuLimit.allowed) {
+      return jsonError(skuLimit.message, 403);
+    }
 
     // Resolusi cabang sekali di depan: eksplisit dari klien, kalau tidak ada
     // pakai cabang pengguna, terakhir cabang utama tenant.
@@ -142,14 +157,20 @@ export async function POST(request: NextRequest) {
           item.sku?.trim() ||
           `KDI-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 1000)}`;
 
-        // Cek SKU dalam tenant pemanggil (SKU unik per tenant)
+        // Cek duplikat SKU atau barcode dalam tenant pemanggil
+        const cleanBarcode = item.barcode?.trim() || undefined;
         const existingProduct = await prisma.product.findFirst({
-          where: { sku: finalSku, storeId: scope.storeId },
+          where: {
+            OR: [
+              { sku: finalSku, storeId: scope.storeId },
+              ...(cleanBarcode ? [{ barcode: cleanBarcode, storeId: scope.storeId }] : []),
+            ],
+          },
         });
 
         if (existingProduct) {
           results.skippedCount++;
-          results.errors.push(`Baris ${i + 1}: SKU ${finalSku} sudah ada di katalog.`);
+          results.errors.push(`Baris ${i + 1}: SKU atau barcode sudah ada di katalog.`);
           continue;
         }
 
@@ -190,9 +211,15 @@ export async function POST(request: NextRequest) {
         });
 
         results.importedCount++;
-      } catch (rowErr: any) {
+      } catch (rowErr: unknown) {
         results.skippedCount++;
-        results.errors.push(`Baris ${i + 1} (${item.name}): ${rowErr.message}`);
+        const isDuplicate =
+          rowErr instanceof Prisma.PrismaClientKnownRequestError && rowErr.code === "P2002";
+        results.errors.push(
+          `Baris ${i + 1} (${item.name}): ${
+            isDuplicate ? "SKU atau barcode bentrok dengan data yang sudah ada" : "Gagal menyimpan baris ini"
+          }`
+        );
       }
     }
 

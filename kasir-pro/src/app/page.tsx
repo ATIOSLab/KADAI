@@ -44,7 +44,15 @@ export default async function HomePage() {
         },
       });
     }
-  } catch {}
+  } catch (error) {
+    // Opsional: daftar paket dari DB hanya menyempurnakan penawaran. Bila gagal,
+    // PricingSection menampilkan STATIC_PLANS bawaan (bukan daftar kosong), jadi
+    // UI tidak menyesatkan. Cukup dicatat di log server untuk investigasi.
+    console.error(
+      "[landing] gagal memuat daftar paket dari katalog; memakai paket statis bawaan",
+      error
+    );
+  }
 
   const faqSchema = {
     "@context": "https://schema.org",

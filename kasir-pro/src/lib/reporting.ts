@@ -1,5 +1,5 @@
 import { PaymentType, Prisma } from "@prisma/client";
-import { eachDayOfInterval, format } from "date-fns";
+import { eachDayOfInterval } from "date-fns";
 import { id as indonesianLocale } from "date-fns/locale";
 import { formatInTimeZone, fromZonedTime } from "date-fns-tz";
 import {
@@ -8,6 +8,7 @@ import {
   type BotAnalyticsPeriod,
 } from "@/lib/business-day";
 import { prisma } from "@/lib/prisma";
+import { calculateGrossProfit, calculateNetRevenue } from "@/lib/pricing-rates";
 
 export interface ReportDateRange {
   startDate: string;
@@ -143,8 +144,9 @@ function getSaleWhereInput(
 ) {
   return {
     isVoided: false,
-    // Isolasi tenant: hanya penjualan dari outlet milik store pemanggil
-    ...(storeId ? { outlet: { storeId } } : {}),
+    // Isolasi tenant: mencakup penjualan langsung bertanda storeId (tanpa outlet)
+    // maupun penjualan ber-outlet milik store pemanggil.
+    ...(storeId ? { OR: [{ storeId }, { outlet: { storeId } }] } : {}),
     createdAt: {
       gte: range.start,
       lt: range.endExclusive,
@@ -194,7 +196,6 @@ export async function getProfitSummary(
       taxAmount: true,
       serviceCharge: true,
       totalCost: true,
-      grossProfit: true,
     },
     _count: {
       _all: true,
@@ -204,11 +205,15 @@ export async function getProfitSummary(
   const revenue = Number(aggregate._sum.totalAmount ?? 0);
   const taxCollected = Number(aggregate._sum.taxAmount ?? 0);
   const serviceChargeCollected = Number(aggregate._sum.serviceCharge ?? 0);
-  const netRevenue = revenue - taxCollected;
   const hpp = Number(aggregate._sum.totalCost ?? 0);
-  // Laba kotor diturunkan dari omzet neto - HPP agar identitas laporan selalu
-  // berlaku (pembulatan tunai sudah masuk omzet neto).
-  const profit = netRevenue - hpp;
+  // Omzet neto & laba kotor kanonik (KD-1/KD-4) lewat helper yang sama dengan
+  // jalur lain. Agregat disusun ke bentuk totals agar rumus tidak diduplikasi.
+  const aggregateTotals = {
+    totalAmount: aggregate._sum.totalAmount ?? 0,
+    taxAmount: aggregate._sum.taxAmount ?? 0,
+  };
+  const netRevenue = Number(calculateNetRevenue(aggregateTotals));
+  const profit = Number(calculateGrossProfit(aggregateTotals, hpp));
 
   return {
     period: range.period,
@@ -284,9 +289,13 @@ export async function getPaymentMix(range: BusinessRange, storeId?: string | nul
   })) satisfies PaymentMixResult[];
 }
 
-export async function getHourlySales(range: BusinessRange, timezone: string) {
+export async function getHourlySales(
+  range: BusinessRange,
+  timezone: string,
+  storeId?: string | null
+) {
   const sales = await prisma.sale.findMany({
-    where: getSaleWhereInput(range),
+    where: getSaleWhereInput(range, storeId),
     select: {
       createdAt: true,
     },
@@ -361,7 +370,11 @@ export async function getReportSnapshot(params: {
   }
 
   const weekEndDate = parseCalendarDate(
-    format(new Date(weekStartDate.getTime() + 6 * 24 * 60 * 60 * 1000), "yyyy-MM-dd"),
+    formatInTimeZone(
+      new Date(weekStartDate.getTime() + 6 * 24 * 60 * 60 * 1000),
+      timezone,
+      "yyyy-MM-dd"
+    ),
     timezone,
     true
   );
@@ -391,8 +404,11 @@ export async function getReportSnapshot(params: {
       ? { outletId: params.outletId }
       : {};
 
-  // Isolasi tenant: laporan hanya mencakup outlet milik store pemanggil
-  const storeFilter = params.storeId ? { outlet: { storeId: params.storeId } } : {};
+  // Isolasi tenant: mencakup penjualan bertanda storeId langsung (tanpa cabang)
+  // maupun penjualan lewat cabang milik store pemanggil.
+  const storeFilter = params.storeId
+    ? { OR: [{ storeId: params.storeId }, { outlet: { storeId: params.storeId } }] }
+    : {};
 
   const [rangeSales, weekSales] = await Promise.all([
     prisma.sale.findMany({
@@ -429,7 +445,10 @@ export async function getReportSnapshot(params: {
     const dateKey = formatInTimeZone(sale.createdAt, timezone, "yyyy-MM-dd");
     const current = revenueMap.get(dateKey) ?? { revenue: 0, profit: 0, hpp: 0 };
     current.revenue += Number(sale.totalAmount);
-    current.profit += Number(sale.grossProfit);
+    // Laba kotor per hari memakai helper kanonik yang sama dengan KPI, supaya
+    // grafik dan KPI aditif (tidak lagi membaca kolom tersimpan yang bisa
+    // berbeda untuk baris lama atau mode pajak inklusif).
+    current.profit += Number(calculateGrossProfit(sale, sale.totalCost));
     current.hpp += Number(sale.totalCost);
     revenueMap.set(dateKey, current);
   }
@@ -480,11 +499,17 @@ export async function getReportSnapshot(params: {
     (sum, sale) => sum + Number(sale.serviceCharge),
     0
   );
-  const netRevenue = totalRevenue - taxCollected;
+  // Omzet neto & laba kotor kanonik (KD-1) memakai helper yang sama dengan
+  // grafik: KPI = jumlah laba kotor per transaksi, jadi laporan aditif.
+  const netRevenue = rangeSales.reduce(
+    (sum, sale) => sum + Number(calculateNetRevenue(sale)),
+    0
+  );
   const totalHpp = rangeSales.reduce((sum, sale) => sum + Number(sale.totalCost), 0);
-  // Omzet neto - HPP: angka di laporan harus bisa dijumlahkan sendiri oleh
-  // pemilik tanpa selisih pembulatan.
-  const totalProfit = netRevenue - totalHpp;
+  const totalProfit = rangeSales.reduce(
+    (sum, sale) => sum + Number(calculateGrossProfit(sale, sale.totalCost)),
+    0
+  );
 
   return {
     meta: {

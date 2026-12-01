@@ -19,7 +19,7 @@ export function ChartFrame({
   return (
     <Card className="flex h-full flex-col">
       <CardHeader className="gap-3">
-        <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+        <div className="flex flex-col gap-3">
           <div className="min-w-0">
             <CardTitle>{title}</CardTitle>
             <p className="mt-1 text-sm font-medium text-text-muted">
@@ -28,7 +28,7 @@ export function ChartFrame({
           </div>
 
           {filter ? (
-            <div className="w-full xl:max-w-[360px]">{filter}</div>
+            <div className="w-full pt-0.5">{filter}</div>
           ) : null}
         </div>
       </CardHeader>

@@ -4,6 +4,19 @@ import { getServerSessionUser } from "@/lib/session";
 import { INVENTORY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { Decimal } from "@prisma/client/runtime/library";
 import { resolveTenantScope } from "@/lib/tenant-scope";
+import { logActivity } from "@/lib/activity-logger";
+import { z } from "zod";
+
+const recipeItemInputSchema = z.object({
+  ingredientId: z.string().min(1, "ID bahan baku wajib diisi"),
+  quantityNeeded: z.coerce.number().positive("Takaran bahan baku harus lebih dari 0"),
+  unit: z.string().trim().min(1).max(30).optional(),
+  wastagePercent: z.coerce.number().min(0).max(100).optional(),
+});
+
+const updateRecipeSchema = z.object({
+  items: z.array(recipeItemInputSchema).max(100).default([]),
+});
 
 // GET /api/products/[id]/recipe
 export async function GET(
@@ -126,7 +139,31 @@ export async function PUT(
 
     const { id } = await params;
     const body = await req.json();
-    const { items = [] } = body; // Array<{ ingredientId, quantityNeeded, unit?, wastagePercent? }>
+    const parsed = updateRecipeSchema.safeParse(body);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message ?? "Data resep tidak valid" },
+        { status: 400 }
+      );
+    }
+    const { items } = parsed.data;
+
+    // Cegah self-reference (produk jadi tidak boleh memakai dirinya sendiri sebagai bahan baku)
+    if (items.some((i) => i.ingredientId === id)) {
+      return NextResponse.json(
+        { error: "Produk tidak dapat menjadi bahan baku bagi dirinya sendiri" },
+        { status: 400 }
+      );
+    }
+
+    // Cegah bahan baku duplikat pada satu resep (mencegah P2002)
+    const uniqueIds = new Set(items.map((i) => i.ingredientId));
+    if (uniqueIds.size !== items.length) {
+      return NextResponse.json(
+        { error: "Terdapat bahan baku duplikat dalam satu resep" },
+        { status: 400 }
+      );
+    }
 
     const product = await prisma.product.findFirst({
       where: { id, storeId: scope.storeId },
@@ -137,11 +174,11 @@ export async function PUT(
 
     // Semua bahan baku wajib milik tenant pemanggil (cegah resep lintas tenant)
     if (items.length > 0) {
-      const ingredientIds: string[] = items.map((i: any) => i.ingredientId);
+      const ingredientIds = Array.from(uniqueIds);
       const ownedIngredients = await prisma.product.count({
         where: { id: { in: ingredientIds }, storeId: scope.storeId },
       });
-      if (ownedIngredients !== new Set(ingredientIds).size) {
+      if (ownedIngredients !== ingredientIds.length) {
         return NextResponse.json(
           { error: "Ada bahan baku yang bukan milik tenant Anda" },
           { status: 400 }
@@ -150,7 +187,7 @@ export async function PUT(
     }
 
     // Update recipe in transaction
-    await prisma.$transaction(async (tx: any) => {
+    await prisma.$transaction(async (tx) => {
       // 1. Delete existing recipe items
       await tx.recipeItem.deleteMany({
         where: { parentProductId: id },
@@ -159,7 +196,7 @@ export async function PUT(
       // 2. Insert new recipe items
       if (items.length > 0) {
         await tx.recipeItem.createMany({
-          data: items.map((i: any) => ({
+          data: items.map((i) => ({
             parentProductId: id,
             ingredientId: i.ingredientId,
             quantityNeeded: new Decimal(i.quantityNeeded),
@@ -176,6 +213,14 @@ export async function PUT(
           data: { productType: "MANUFACTURED" },
         });
       }
+    });
+
+    await logActivity({
+      userId: sessionUser.id,
+      action: "RECIPE_UPDATED",
+      entity: "Product",
+      entityId: id,
+      details: { productName: product.name, ingredientCount: items.length },
     });
 
     return NextResponse.json({

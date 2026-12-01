@@ -28,8 +28,11 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { ThermalReceipt } from "@/components/shared/thermal-receipt";
+import { describeTaxType } from "@/lib/tax-labels";
 import { cn, formatCurrency, formatNumber } from "@/lib/utils";
 import { thermalPrinter } from "@/lib/escpos/driver";
+import { useSessionUser } from "@/hooks/use-session-user";
+import { getModulesForType, isBusinessType } from "@/lib/business-catalog";
 
 const paymentMethods = [
   { id: "CASH", label: "Tunai", icon: Banknote, color: "bg-accent-success" },
@@ -64,13 +67,21 @@ function sanitizeAmountInput(value: string) {
 }
 
 export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
+  const { user } = useSessionUser();
+  const supportsTables = Boolean(
+    user?.businessType &&
+      isBusinessType(user.businessType) &&
+      getModulesForType(user.businessType).some((m) => m.key === "tables")
+  );
+  const supportsDineIn = Boolean(
+    supportsTables || user?.businessType?.startsWith("FNB_")
+  );
   const items = useCart((state) => state.items);
     const getGrandTotal = useCart((state) => state.getGrandTotal);
     const getTotals = useCart((state) => state.getTotals);
     const clearCart = useCart((state) => state.clearCart);
     const bumpCatalogVersion = useCart((state) => state.bumpCatalogVersion);
     const discountTotal = useCart((state) => state.discountTotal);
-    const setDiscountTotal = useCart((state) => state.setDiscountTotal);
 
     const [paymentType, setPaymentType] = useState("CASH");
     const [orderType, setOrderType] = useState<"DINE_IN" | "TAKEAWAY">("DINE_IN");
@@ -94,39 +105,84 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
     const [invoiceNumber, setInvoiceNumber] = useState("");
     const [completedSale, setCompletedSale] = useState<any | null>(null);
     const [showReceiptPreview, setShowReceiptPreview] = useState(false);
+    // Umpan balik nyata saat request pendukung gagal - jangan diam senyap.
+    const [tablesError, setTablesError] = useState<string | null>(null);
+    const [customerSearchError, setCustomerSearchError] = useState<string | null>(null);
 
     useEffect(() => {
       // Batas diskon tenant dipakai untuk memberi peringatan lebih awal.
+      // Kegagalan memuatnya TIDAK menyesatkan: diskon besar tetap diverifikasi
+      // server saat checkout (DISCOUNT_APPROVAL_REQUIRED) dan form menampilkan
+      // kolom PIN supervisor. Jadi cukup dicatat di console, bukan toast.
       fetch("/api/pos/pricing", { cache: "no-store" })
-        .then((res) => res.json())
+        .then((res) => {
+          // Balasan HTTP gagal juga dicatat (bukan senyap), walau tidak
+          // menyesatkan karena server tetap memverifikasi saat bayar.
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
         .then((payload) => {
           const limit = payload?.data?.discountPolicy?.maxCashierDiscountPercent;
           if (typeof limit === "number") setMaxCashierDiscountPercent(limit);
         })
-        .catch(() => {});
+        .catch((error) => {
+          console.warn(
+            "[checkout] gagal memuat kebijakan diskon; peringatan awal dilewati, server tetap memverifikasi saat bayar",
+            error
+          );
+        });
     }, []);
 
   useEffect(() => {
+    if (!open || !supportsTables) {
+      return;
+    }
     fetch("/api/tables")
-      .then((res) => res.json())
+      .then((res) => {
+        // Balasan HTTP gagal (mis. 500 JSON) harus dianggap gagal, bukan
+        // "tidak ada meja".
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
       .then((data) => {
         if (data.data) setTablesList(data.data);
+        setTablesError(null);
       })
-      .catch(() => {});
-  }, []);
+      .catch((error) => {
+        // Meja gagal dimuat bukan berarti "tidak ada meja" - kasir harus tahu.
+        setTablesError(
+          "Gagal memuat daftar meja. Pesanan dine-in tetap bisa diproses tanpa memilih nomor meja."
+        );
+        console.warn("[checkout] gagal memuat daftar meja", error);
+      });
+  }, [open, supportsTables]);
 
   useEffect(() => {
     if (!customerSearch.trim()) {
       setCustomerResults([]);
+      setCustomerSearchError(null);
       return;
     }
     const timer = setTimeout(() => {
       fetch(`/api/customers?search=${encodeURIComponent(customerSearch)}`)
-        .then((res) => res.json())
+        .then((res) => {
+          // Balasan HTTP gagal (mis. 500 JSON) juga "gagal mencari", bukan
+          // "tidak ada pelanggan yang cocok".
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
         .then((data) => {
           if (data.data) setCustomerResults(data.data.slice(0, 5));
+          setCustomerSearchError(null);
         })
-        .catch(() => {});
+        .catch((error) => {
+          // Hasil kosong karena gagal mencari BUKAN "tidak ada pelanggan".
+          setCustomerResults([]);
+          setCustomerSearchError(
+            "Gagal mencari pelanggan. Periksa koneksi atau ketik nama pelanggan manual."
+          );
+          console.warn("[checkout] gagal mencari pelanggan", error);
+        });
     }, 300);
     return () => clearTimeout(timer);
   }, [customerSearch]);
@@ -176,8 +232,8 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
             discountAmount: item.discountAmount,
             selectedBatchId: item.selectedBatchId,
           })),
-          orderType,
-          tableId: orderType === "DINE_IN" && tableId ? tableId : null,
+          orderType: supportsDineIn ? orderType : "TAKEAWAY",
+          tableId: supportsDineIn && orderType === "DINE_IN" && tableId ? tableId : null,
           paymentType,
           paymentRef: paymentRef || null,
           // Uang yang benar-benar dipegang kasir ikut dikirim supaya tersimpan
@@ -254,6 +310,8 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
       setSuccess(false);
       setCompletedSale(null);
       setInvoiceNumber("");
+      setOrderType("DINE_IN");
+      setTableId("");
       setPaymentType("CASH");
       setPaymentRef("");
       setCustomerName("");
@@ -270,14 +328,39 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
       onOpenChange(false);
     };
 
+  const resolveReceiptMeta = () => {
+    const storeName = completedSale?.store?.name || "KADAI";
+    const outletName = completedSale?.outlet?.name || storeName;
+    const taxLabel = completedSale?.outlet?.taxType
+      ? describeTaxType(completedSale.outlet.taxType, completedSale.outlet.taxRate)
+      : completedSale?.store?.taxType
+        ? describeTaxType(completedSale.store.taxType, completedSale.store.taxRate)
+        : "Pajak";
+    const settledTotal = Number(completedSale?.totalAmount ?? 0);
+    const cashReceivedVal =
+      completedSale?.paidAmount !== null && completedSale?.paidAmount !== undefined
+        ? Number(completedSale.paidAmount)
+        : cashAmount
+          ? Number(cashAmount)
+          : null;
+    const settledChangeVal =
+      completedSale?.changeAmount !== null && completedSale?.changeAmount !== undefined
+        ? Number(completedSale.changeAmount)
+        : paymentType === "CASH" && cashReceivedVal !== null
+          ? Math.max(0, cashReceivedVal - settledTotal)
+          : null;
+    return { storeName, outletName, taxLabel, cashReceivedVal, settledChangeVal };
+  };
+
   const handleDirectPrint = async () => {
     if (!completedSale) return;
     if (thermalPrinter.config.type !== "none") {
       try {
+        const meta = resolveReceiptMeta();
         toast.loading("Mencetak langsung ke printer ESC/POS...", { id: "print-thermal" });
         await thermalPrinter.printReceipt({
-          storeName: "KADAI",
-          outletName: completedSale.outlet?.name || "KADAI",
+          storeName: meta.storeName,
+          outletName: meta.outletName,
           outletAddress: completedSale.outlet?.address || null,
           outletPhone: completedSale.outlet?.phone || null,
           invoiceNumber: completedSale.invoiceNumber,
@@ -292,25 +375,18 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
             name: i.product?.name || i.productName || "Item",
             quantity: i.quantity,
             unitPrice: Number(i.unitPrice),
-            totalPrice: Number(i.subtotal),
+            totalPrice: Number(i.totalPrice ?? i.subtotal ?? 0),
             discountAmount: Number(i.discountAmount || 0),
           })),
           subtotal: Number(completedSale.subtotal),
           discountAmount: Number(completedSale.discountAmount || 0),
           serviceCharge: Number(completedSale.serviceCharge || 0),
           taxAmount: Number(completedSale.taxAmount || 0),
+          taxLabel: meta.taxLabel,
           roundingAmount: Number(completedSale.roundingAmount || 0),
           totalAmount: Number(completedSale.totalAmount),
-          cashReceived: completedSale.paidAmount
-            ? Number(completedSale.paidAmount)
-            : cashAmount
-              ? Number(cashAmount)
-              : null,
-          changeAmount: completedSale.changeAmount
-            ? Number(completedSale.changeAmount)
-            : changeAmount > 0
-              ? changeAmount
-              : null,
+          cashReceived: meta.cashReceivedVal,
+          changeAmount: meta.settledChangeVal,
         });
         toast.success(`Struk berhasil dicetak ke ${thermalPrinter.config.deviceName || "Printer"}`, { id: "print-thermal" });
         return;
@@ -327,13 +403,24 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
     // dan changeAmount di sini sudah 0. Pakai nilai final dari server agar struk
     // konfirmasi tidak menampilkan "Rp 0" dan kembalian palsu.
     const settledTotal = completedSale ? Number(completedSale.totalAmount) : grandTotal;
+    const receiptMeta = completedSale ? resolveReceiptMeta() : null;
     const settledChange =
-      paymentType === "CASH" && cashAmount
+      receiptMeta?.settledChangeVal ??
+      (paymentType === "CASH" && cashAmount
         ? Math.max(0, Number(cashAmount) - settledTotal)
-        : 0;
+        : 0);
 
     return (
-      <Dialog open={open} onOpenChange={onOpenChange}>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!next) {
+            handleResetForm();
+          } else {
+            onOpenChange(true);
+          }
+        }}
+      >
         <DialogContent className="max-w-sm text-center">
           <div className="py-6 space-y-4">
             <div className="size-16 mx-auto rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center">
@@ -388,11 +475,11 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
               </Button>
             </div>
 
-            {showReceiptPreview && completedSale && (
+            {showReceiptPreview && completedSale && receiptMeta && (
               <div className="pt-2 text-left animate-slide-up">
                 <ThermalReceipt
-                  storeName="KADAI"
-                  outletName={completedSale.outlet?.name || "KADAI"}
+                  storeName={receiptMeta.storeName}
+                  outletName={receiptMeta.outletName}
                   outletAddress={completedSale.outlet?.address || null}
                   outletPhone={completedSale.outlet?.phone || null}
                   invoiceNumber={completedSale.invoiceNumber}
@@ -407,40 +494,29 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
                     name: i.product?.name || i.productName || "Item",
                     quantity: i.quantity,
                     unitPrice: Number(i.unitPrice),
-                    totalPrice: Number(i.subtotal),
+                    totalPrice: Number(i.totalPrice ?? i.subtotal ?? 0),
                     discountAmount: Number(i.discountAmount || 0),
                   }))}
                   subtotal={Number(completedSale.subtotal)}
                   discountAmount={Number(completedSale.discountAmount || 0)}
                   serviceCharge={Number(completedSale.serviceCharge || 0)}
                   taxAmount={Number(completedSale.taxAmount || 0)}
+                  taxLabel={receiptMeta.taxLabel}
                   roundingAmount={Number(completedSale.roundingAmount || 0)}
                   totalAmount={Number(completedSale.totalAmount)}
-                  cashReceived={
-                    completedSale.paidAmount
-                      ? Number(completedSale.paidAmount)
-                      : cashAmount
-                        ? Number(cashAmount)
-                        : null
-                  }
-                  changeAmount={
-                    completedSale.changeAmount
-                      ? Number(completedSale.changeAmount)
-                      : changeAmount > 0
-                        ? changeAmount
-                        : null
-                  }
+                  cashReceived={receiptMeta.cashReceivedVal}
+                  changeAmount={receiptMeta.settledChangeVal}
                   preview={true}
                 />
               </div>
             )}
           </div>
 
-          {completedSale && !showReceiptPreview && (
+          {completedSale && !showReceiptPreview && receiptMeta && (
             <div className="hidden print:block">
               <ThermalReceipt
-                storeName="KADAI"
-                outletName={completedSale.outlet?.name || "KADAI"}
+                storeName={receiptMeta.storeName}
+                outletName={receiptMeta.outletName}
                 outletAddress={completedSale.outlet?.address || null}
                 outletPhone={completedSale.outlet?.phone || null}
                 invoiceNumber={completedSale.invoiceNumber}
@@ -455,29 +531,18 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
                   name: i.product?.name || i.productName || "Item",
                   quantity: i.quantity,
                   unitPrice: Number(i.unitPrice),
-                  totalPrice: Number(i.subtotal),
+                  totalPrice: Number(i.totalPrice ?? i.subtotal ?? 0),
                   discountAmount: Number(i.discountAmount || 0),
                 }))}
                 subtotal={Number(completedSale.subtotal)}
                 discountAmount={Number(completedSale.discountAmount || 0)}
                 serviceCharge={Number(completedSale.serviceCharge || 0)}
                 taxAmount={Number(completedSale.taxAmount || 0)}
+                taxLabel={receiptMeta.taxLabel}
                 roundingAmount={Number(completedSale.roundingAmount || 0)}
                 totalAmount={Number(completedSale.totalAmount)}
-                cashReceived={
-                    completedSale.paidAmount
-                      ? Number(completedSale.paidAmount)
-                      : cashAmount
-                        ? Number(cashAmount)
-                        : null
-                  }
-                changeAmount={
-                    completedSale.changeAmount
-                      ? Number(completedSale.changeAmount)
-                      : changeAmount > 0
-                        ? changeAmount
-                        : null
-                  }
+                cashReceived={receiptMeta.cashReceivedVal}
+                changeAmount={receiptMeta.settledChangeVal}
               />
             </div>
           )}
@@ -517,36 +582,39 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
             )}
           </div>
 
-          <div className="space-y-2">
-            <Label className="font-bold text-xs">Tipe Pesanan</Label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => setOrderType("DINE_IN")}
-                className={cn(
-                  "p-2 rounded-lg neo-border-thin font-bold text-xs text-center transition-all",
-                  orderType === "DINE_IN" ? "neo-border neo-shadow-sm bg-accent-primary text-white" : "hover:bg-bg-main"
-                )}
-              >
-                Makan di Tempat (Dine In)
-              </button>
-              <button
-                type="button"
-                onClick={() => setOrderType("TAKEAWAY")}
-                className={cn(
-                  "p-2 rounded-lg neo-border-thin font-bold text-xs text-center transition-all",
-                  orderType === "TAKEAWAY" ? "neo-border neo-shadow-sm bg-accent-primary text-white" : "hover:bg-bg-main"
-                )}
-              >
-                🥡 Bawa Pulang (Takeaway)
-              </button>
+          {supportsDineIn && (
+            <div className="space-y-2">
+              <Label className="font-bold text-xs">Tipe Pesanan</Label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOrderType("DINE_IN")}
+                  className={cn(
+                    "p-2 rounded-lg neo-border-thin font-bold text-xs text-center transition-all",
+                    orderType === "DINE_IN" ? "neo-border neo-shadow-sm bg-accent-primary text-white" : "hover:bg-bg-main"
+                  )}
+                >
+                  Makan di Tempat (Dine In)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setOrderType("TAKEAWAY")}
+                  className={cn(
+                    "p-2 rounded-lg neo-border-thin font-bold text-xs text-center transition-all",
+                    orderType === "TAKEAWAY" ? "neo-border neo-shadow-sm bg-accent-primary text-white" : "hover:bg-bg-main"
+                  )}
+                >
+                  🥡 Bawa Pulang (Takeaway)
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
-          {orderType === "DINE_IN" && tablesList.length > 0 && (
+          {supportsDineIn && orderType === "DINE_IN" && tablesList.length > 0 && (
             <div className="space-y-1">
               <Label className="font-bold text-xs">Pilih Meja</Label>
               <select
+                aria-label="Pilih meja pelanggan"
                 value={tableId}
                 onChange={(e: any) => setTableId(e.target.value)}
                 className="w-full h-10 px-3 rounded-lg neo-border bg-card text-xs font-bold"
@@ -559,6 +627,10 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
                 ))}
               </select>
             </div>
+          )}
+
+          {orderType === "DINE_IN" && tablesError && (
+            <p className="text-[11px] font-semibold text-amber-700">{tablesError}</p>
           )}
 
           <div className="space-y-2">
@@ -596,16 +668,17 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
             {paymentType === "CASH" && (
               <div className="space-y-2">
                 <div className="flex justify-between items-center">
-                  <Label className="text-xs font-semibold">Uang Tunai Diterima</Label>
+                  <Label htmlFor="checkout-cash-amount" className="text-xs font-semibold">Uang Tunai Diterima</Label>
                   <button
                     type="button"
                     onClick={() => setCashAmount(String(grandTotal))}
-                    className="text-[11px] font-bold text-primary hover:underline cursor-pointer"
+                    className="inline-flex min-h-8 items-center rounded-md px-2 text-xs font-bold text-primary hover:bg-primary/10 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                   >
                     Uang Pas
                   </button>
                 </div>
                 <Input
+                  id="checkout-cash-amount"
                   type="text"
                   inputMode="numeric"
                   placeholder="Masukkan jumlah uang..."
@@ -626,7 +699,7 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
                         key={denom}
                         type="button"
                         onClick={() => setCashAmount(String(denom))}
-                        className="px-2.5 py-1 rounded-lg border border-border bg-muted/60 hover:bg-muted text-[11px] font-mono font-bold transition-colors cursor-pointer"
+                        className="inline-flex min-h-9 items-center px-3 py-1 rounded-lg border border-border bg-muted/60 hover:bg-muted active:scale-95 text-xs font-mono font-bold transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                       >
                         Rp {denom >= 1000 ? `${denom / 1000}k` : denom}
                       </button>
@@ -650,8 +723,9 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
 
             {paymentType !== "CASH" && (
               <div className="space-y-2">
-                <Label>No. Referensi (opsional)</Label>
+                <Label htmlFor="checkout-payment-ref">No. Referensi (opsional)</Label>
                 <Input
+                  id="checkout-payment-ref"
                   placeholder="Nomor transfer / referensi"
                   value={paymentRef}
                   onChange={(event) => setPaymentRef(event.target.value)}
@@ -718,6 +792,11 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
                         </button>
                       ))}
                     </div>
+                  )}
+                  {customerSearchError && (
+                    <p className="text-[11px] font-semibold text-destructive">
+                      {customerSearchError}
+                    </p>
                   )}
                 </>
               )}

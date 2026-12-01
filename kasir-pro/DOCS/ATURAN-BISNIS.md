@@ -64,10 +64,15 @@ Uji: `tests/sale-idempotency-durable.test.ts`, `tests/unique-number-retry.test.t
 | Nomor tagihan `INV-YYYYMM-####` tahan penerbitan berbarengan (bentrok → nomor berikutnya) | `src/lib/billing-service.ts` (`createInvoice`) |
 | Payout komisi periode berjalan **akumulatif**: komisi baru menambah nilai yang masih menunggu bayar, tidak menimpanya; payout yang sudah final tidak diubah | `src/lib/referral-engine.ts` (`akumulasiPayout`, `generatePayoutBatch`) |
 | Tagihan perpanjangan tidak digandakan selama masih ada tagihan menunggu | `src/lib/billing-service.ts` (`renewDueSubscriptions`) |
+| **Refund membalik seluruh efek pelunasan**: langganan yang dibuat/diperpanjang SETTLE dipulihkan (dibuat → `CANCELLED`, diperpanjang → tier/cycle/status/periode dikoreksi persis seperti sebelum SETTLE), tier `Store` dikembalikan, dan komisi mitra dinetralkan | `src/lib/billing-refund.ts` (`refundInvoice`), `src/lib/billing-refund-plan.ts` (`planSubscriptionRevert`), dipakai `api/billing/invoices/[id]/route.ts` (action `REFUND`) |
+| Komisi mitra dibalik lewat **entri kompensasi** — baris komisi asli tidak pernah dihapus: `commissionEarned`/`subscriptionAmount` lead dikoreksi turun (tidak pernah negatif) dan dibuat baris `ReferralPayout` periode `KOMPENSASI-<invoiceNumber>` bernilai negatif | `src/lib/referral-engine.ts` (`reverseInvoiceReferral`), `src/lib/billing-refund-plan.ts` (`planCommissionRevert`) |
+| Refund ganda idempoten: refund kedua/berulang atas tagihan yang sama **tidak** membalik dua kali (klaim atomik `payment_invoices.status = SETTLED`) dan balas sukses "sudah di-refund sebelumnya" | `src/lib/billing-refund.ts` |
+| Refund atas tagihan yang **belum pernah dilunasi** ditolak fail-aman (`INVOICE_NOT_SETTLED`, HTTP 409) — tidak ada efek yang dibalik, angka langganan/komisi tidak jadi negatif | `src/lib/billing-refund.ts` |
+| Pelunasan menulis snapshot pembalikan (`details.reversal`) dan setiap refund menulis entri activity log `INVOICE_REFUNDED` | `src/lib/billing-service.ts` (`settleInvoice`), `src/lib/billing-refund.ts` |
 
 Uji: `tests/cron-and-payment-settlement.test.ts`,
 `tests/referral-payout-accumulation.test.ts`, `tests/billing-invoice-numbering.test.ts`,
-`tests/referral-billing.test.ts`.
+`tests/referral-billing.test.ts`, `tests/refund-reversal.test.ts`.
 
 ## 5. Data publik
 

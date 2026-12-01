@@ -1,22 +1,34 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 import { cva, type VariantProps } from "class-variance-authority";
+import {
+  BADGE_VARIANTS,
+  statusColorClasses,
+  type BadgeVariantName,
+} from "@/lib/status-colors";
+
+/**
+ * Kelas warna tiap varian diambil dari sumber kebenaran tunggal
+ * (`@/lib/status-colors`). Badge tetap memakai permukaan terang + gelap
+ * sekaligus supaya tampilan mode gelap tidak berubah dari sebelumnya.
+ */
+const badgeVariantClasses: Record<BadgeVariantName, string> = {
+  default: statusColorClasses(BADGE_VARIANTS.default, { dark: true }),
+  secondary: statusColorClasses(BADGE_VARIANTS.secondary, { dark: true }),
+  success: statusColorClasses(BADGE_VARIANTS.success, { dark: true }),
+  warning: statusColorClasses(BADGE_VARIANTS.warning, { dark: true }),
+  danger: statusColorClasses(BADGE_VARIANTS.danger, { dark: true }),
+  amber: statusColorClasses(BADGE_VARIANTS.amber, { dark: true }),
+  ember: statusColorClasses(BADGE_VARIANTS.ember, { dark: true }),
+  outline: statusColorClasses(BADGE_VARIANTS.outline, { dark: true }),
+  muted: statusColorClasses(BADGE_VARIANTS.muted, { dark: true }),
+};
 
 const badgeVariants = cva(
   "inline-flex items-center justify-center whitespace-nowrap neo-badge transition-colors text-xs font-semibold rounded-lg",
   {
     variants: {
-      variant: {
-        default: "bg-accent-primary text-white shadow-2xs",
-        secondary: "bg-accent-secondary text-white shadow-2xs",
-        success: "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-800",
-        warning: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
-        danger: "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:border-rose-800",
-        amber: "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:border-amber-800",
-        ember: "bg-orange-50 text-[#EA580C] border-orange-200 dark:bg-orange-950/40 dark:text-orange-300 dark:border-orange-800",
-        outline: "bg-bg-card text-text-primary",
-        muted: "bg-bg-main text-text-secondary border-border-light",
-      },
+      variant: badgeVariantClasses,
     },
     defaultVariants: {
       variant: "default",

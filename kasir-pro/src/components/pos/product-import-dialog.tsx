@@ -161,11 +161,54 @@ export function ProductImportDialog({
         );
       }
 
+      // Split baris CSV yang menghormati tanda kutip ganda (RFC-4180)
+      const splitCsvLine = (line: string): string[] => {
+        const result: string[] = [];
+        let current = "";
+        let inQuotes = false;
+        for (let idx = 0; idx < line.length; idx++) {
+          const ch = line[idx];
+          if (ch === '"') {
+            if (inQuotes && line[idx + 1] === '"') {
+              current += '"';
+              idx++;
+            } else {
+              inQuotes = !inQuotes;
+            }
+          } else if (ch === delimiter && !inQuotes) {
+            result.push(current);
+            current = "";
+          } else {
+            current += ch;
+          }
+        }
+        result.push(current);
+        return result;
+      };
+
+      // Parse angka Indonesia & internasional: "Rp 15.000", "1.500.000,50", "15,000", "15000.50"
+      const parseLocaleNumber = (raw: string): number => {
+        const cleaned = raw.replace(/[^0-9.,-]/g, "").trim();
+        if (!cleaned) return 0;
+        // Jika format ribuan Indonesia dengan titik (mis. 15.000 atau 1.500.000)
+        if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+          return Number(cleaned.replace(/\./g, "").replace(",", ".")) || 0;
+        }
+        // Jika format ribuan koma (mis. 15,000 atau 1,500,000.50)
+        if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
+          return Number(cleaned.replace(/,/g, "")) || 0;
+        }
+        // Desimal koma tunggal (mis. 12,5)
+        if (cleaned.includes(",") && !cleaned.includes(".")) {
+          return Number(cleaned.replace(",", ".")) || 0;
+        }
+        return Number(cleaned) || 0;
+      };
+
       const items: ParsedProduct[] = [];
 
       for (let i = 1; i < lines.length; i++) {
-        // Safe split respect quotes
-        const rawRow = lines[i].split(delimiter);
+        const rawRow = splitCsvLine(lines[i]);
         if (rawRow.length <= nameIdx) continue;
 
         const cleanVal = (idx: number) =>
@@ -176,14 +219,9 @@ export function ProductImportDialog({
         const name = cleanVal(nameIdx);
         if (!name) continue;
 
-        const rawPrice = cleanVal(priceIdx).replace(/[^0-9.]/g, "");
-        const price = Number(rawPrice) || 0;
-
-        const rawCost = cleanVal(costIdx).replace(/[^0-9.]/g, "");
-        const costPrice = rawCost ? Number(rawCost) : 0;
-
-        const rawStock = cleanVal(stockIdx).replace(/[^0-9.]/g, "");
-        const initialStock = rawStock ? Number(rawStock) : 0;
+        const price = Math.max(0, parseLocaleNumber(cleanVal(priceIdx)));
+        const costPrice = Math.max(0, parseLocaleNumber(cleanVal(costIdx)));
+        const initialStock = Math.max(0, Math.round(parseLocaleNumber(cleanVal(stockIdx))));
 
         items.push({
           name,
@@ -215,10 +253,10 @@ export function ProductImportDialog({
         data: { importedCount: number; skippedCount: number; errors: string[] };
       }>("/api/products/import-batch", {
         method: "POST",
-        body: JSON.stringify({
+        body: {
           products: parsedItems,
           ...(outletId ? { outletId } : {}),
-        }),
+        },
       });
 
       setImportSummary({
@@ -292,17 +330,17 @@ export function ProductImportDialog({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".csv,.txt,.xlsx"
+                accept=".csv,.txt"
                 className="hidden"
                 onChange={handleFileUpload}
               />
               <UploadCloud className="size-10 text-slate-400" />
               <div>
                 <p className="text-xs font-bold text-slate-800">
-                  {file ? file.name : "Klik untuk memilih berkas CSV / Excel Ekspor"}
+                  {file ? file.name : "Klik untuk memilih berkas CSV (.csv / .txt)"}
                 </p>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Mendukung ekspor langsung dari aplikasi kasir sebelumnya atau spreadsheet CSV/Excel.
+                  Ekspor spreadsheet Anda ke format CSV (UTF-8) lalu unggah di sini.
                 </p>
               </div>
               <Badge variant="outline" className="text-[10px] bg-white border-slate-200">

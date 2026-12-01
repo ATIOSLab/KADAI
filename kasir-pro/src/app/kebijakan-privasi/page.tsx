@@ -150,7 +150,7 @@ export default function PrivacyPolicyPage() {
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-slate-900 flex flex-col overflow-x-hidden w-full max-w-full font-sans">
       <SiteHeader dashboardPath={null} />
-      <main className="mx-auto w-full max-w-3xl px-4 sm:px-6 py-14 sm:py-20">
+      <main className="mx-auto w-full max-w-3xl px-4 sm:px-6 pt-24 sm:pt-28 pb-14 sm:pb-20">
         <div className="space-y-4">
           <span className="inline-flex items-center gap-2 rounded-lg bg-primary/10 text-primary font-bold text-xs px-3.5 py-1">
             <ShieldCheck className="size-3.5" />

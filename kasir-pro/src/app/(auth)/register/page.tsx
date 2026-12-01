@@ -21,6 +21,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent } from "@/components/ui/card";
 import { toast } from "sonner";
 import { getStoredReferralCode } from "@/lib/referral-client";
+import { apiFetch, ApiError } from "@/lib/api";
 
 export default function RegisterPage() {
 
@@ -51,10 +52,11 @@ export default function RegisterPage() {
     try {
       setLoading(true);
       const activeRef = getStoredReferralCode() || undefined;
-      const res = await fetch("/api/demo-requests", {
+      const data = await apiFetch<{
+        data?: { accessCode?: string; businessName?: string };
+      }>("/api/demo-requests", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+        body: {
           fullName: ownerName.trim(),
           businessName: storeName.trim(),
           businessType,
@@ -69,22 +71,16 @@ export default function RegisterPage() {
           nib: nib.trim() || "",
           npwp: npwp.trim() || "",
           ownerNik: ownerNik.trim() || "",
-        }),
+        },
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        toast.error(data.error || "Gagal mengajukan uji coba");
-        return;
-      }
 
       setSubmitted({
         code: data.data?.accessCode || "",
         businessName: data.data?.businessName || storeName.trim(),
       });
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch {
-      toast.error("Terjadi kesalahan sistem");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Terjadi kesalahan sistem");
     } finally {
       setLoading(false);
     }
@@ -127,14 +123,21 @@ export default function RegisterPage() {
             </ol>
 
             <div className="flex flex-col sm:flex-row gap-2 pt-1">
-              <Link href="/demo" className="flex-1">
+              <Link
+                href={
+                  submitted.code
+                    ? `/login?code=${encodeURIComponent(submitted.code)}`
+                    : "/login"
+                }
+                className="flex-1"
+              >
                 <Button className="w-full neo-border neo-shadow font-black bg-primary text-primary-foreground hover:bg-primary/90 h-11 text-sm">
-                  Buka Halaman Demo <ArrowRight className="size-4" />
+                  Masuk Demo Sekarang <ArrowRight className="size-4" />
                 </Button>
               </Link>
               <Link href="/login" className="flex-1">
                 <Button variant="outline" className="w-full neo-border font-black h-11 text-sm">
-                  Masuk ke Aplikasi
+                  Masuk Akun Toko
                 </Button>
               </Link>
             </div>
@@ -253,23 +256,23 @@ export default function RegisterPage() {
             {/* Phone & Email */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
-                <Label className="font-bold text-xs">No. WhatsApp / HP</Label>
+                <Label className="font-bold text-xs">No. WhatsApp / HP *</Label>
                 <Input
                   placeholder="0812xxxxxxxx"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
+                  required
                   className="neo-border text-xs"
                 />
               </div>
 
               <div className="space-y-1">
-                <Label className="font-bold text-xs">Email Bisnis</Label>
+                <Label className="font-bold text-xs">Email Bisnis (Opsional)</Label>
                 <Input
                   type="email"
                   placeholder="nama@email.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  required
                   className="neo-border text-xs"
                 />
               </div>
@@ -288,6 +291,7 @@ export default function RegisterPage() {
                 <div className="space-y-1">
                   <Label className="text-[10px] font-semibold">Status Pajak</Label>
                   <select
+                    aria-label="Status Pajak"
                     value={taxStatus}
                     onChange={(e) => setTaxStatus(e.target.value)}
                     className="w-full text-xs p-1.5 rounded-lg border border-border bg-background"
@@ -299,6 +303,7 @@ export default function RegisterPage() {
                 <div className="space-y-1">
                   <Label className="text-[10px] font-semibold">Badan Usaha</Label>
                   <select
+                    aria-label="Bentuk Badan Usaha"
                     value={legalEntityType}
                     onChange={(e) => setLegalEntityType(e.target.value)}
                     className="w-full text-xs p-1.5 rounded-lg border border-border bg-background"
@@ -342,6 +347,18 @@ export default function RegisterPage() {
                   />
                 </div>
               </div>
+
+              {legalEntityType !== "PERORANGAN" && (
+                <div className="space-y-1">
+                  <Label className="text-[10px] font-semibold">Nama Badan Hukum (Opsional)</Label>
+                  <Input
+                    value={legalName}
+                    onChange={(e) => setLegalName(e.target.value)}
+                    placeholder="Contoh: PT Maju Bersama Sejahtera"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Paket yang diminati (opsional) */}
@@ -353,7 +370,7 @@ export default function RegisterPage() {
               <p className="text-[10px] text-muted-foreground -mt-1">
                 Dipilih saat aktivasi akun — bisa diubah kapan saja setelah tim menghubungi Anda.
               </p>
-              <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                 <button
                   type="button"
                   onClick={() => setTier("FREE")}
@@ -361,8 +378,19 @@ export default function RegisterPage() {
                     tier === "FREE" ? "bg-primary/20 border-primary font-bold" : "bg-muted/40 font-medium"
                   }`}
                 >
-                  <p className="font-black text-xs">Gratis</p>
+                  <p className="font-black text-xs">Starter</p>
                   <p className="text-[10px] text-muted-foreground">Rp 0 / bln</p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setTier("STARTER")}
+                  className={`p-2 rounded-xl neo-border text-xs transition-all ${
+                    tier === "STARTER" ? "bg-primary/20 border-primary font-bold" : "bg-muted/40 font-medium"
+                  }`}
+                >
+                  <p className="font-black text-xs">Professional</p>
+                  <p className="text-[10px] text-muted-foreground">Rp 99rb</p>
                 </button>
 
                 <button
@@ -375,7 +403,7 @@ export default function RegisterPage() {
                   <span className="absolute -top-2 left-1/2 -translate-x-1/2 bg-accent-warning text-black text-[9px] px-1.5 py-0.2 rounded-full font-black neo-border">
                     Populer
                   </span>
-                  <p className="font-black text-xs">Pro Bisnis</p>
+                  <p className="font-black text-xs">Business Pro</p>
                   <p className="text-[10px]">Rp 249rb</p>
                 </button>
 
@@ -397,7 +425,7 @@ export default function RegisterPage() {
               disabled={loading}
               className="w-full neo-border neo-shadow font-black bg-primary text-primary-foreground hover:bg-primary/90 h-11 text-sm mt-3"
             >
-              {loading ? "Mengirim Permohonan..." : "Ajukan Uji Coba Gratis 14 Hari"}
+              {loading ? "Mengirim Permohonan..." : "Ajukan Demo & Uji Coba 14 Hari"}
             </Button>
           </form>
 

@@ -6,6 +6,7 @@ import { logActivity } from "@/lib/activity-logger";
 import { ADMIN_ONLY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { getSessionUserFromRequest } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
+import { handleApiError } from "@/lib/api-response";
 
 // GET /api/users/[id]
 export async function GET(
@@ -97,15 +98,50 @@ export async function PUT(
       );
     }
 
+    // Cegah admin menonaktifkan/menurunkan role dirinya sendiri atau ADMIN aktif terakhir
+    const demotingOrDeactivating =
+      data.isActive === false || (data.role !== undefined && data.role !== "ADMIN");
+    if (id === sessionUser.id && demotingOrDeactivating) {
+      return NextResponse.json(
+        { error: "Anda tidak dapat menonaktifkan atau menurunkan role akun Anda sendiri" },
+        { status: 400 }
+      );
+    }
+    if (existing.role === "ADMIN" && existing.isActive && demotingOrDeactivating) {
+      const otherActiveAdmins = await prisma.user.count({
+        where: { storeId: scope.storeId, role: "ADMIN", isActive: true, id: { not: id } },
+      });
+      if (otherActiveAdmins === 0) {
+        return NextResponse.json(
+          { error: "Tidak dapat menonaktifkan atau menurunkan role Admin aktif terakhir di toko ini" },
+          { status: 409 }
+        );
+      }
+    }
+
+    if (data.outletId) {
+      const ownedOutlet = await prisma.outlet.findFirst({
+        where: { id: data.outletId, storeId: scope.storeId, isActive: true },
+        select: { id: true },
+      });
+      if (!ownedOutlet) {
+        return NextResponse.json(
+          { error: "Cabang penugasan tidak ditemukan pada tenant Anda" },
+          { status: 400 }
+        );
+      }
+    }
+
     // Check email uniqueness if changing
-    if (data.email && data.email !== existing.email) {
+    const normalizedEmail = data.email ? data.email.trim().toLowerCase() : undefined;
+    if (normalizedEmail && normalizedEmail !== existing.email) {
       const emailTaken = await prisma.user.findUnique({
-        where: { email: data.email },
+        where: { email: normalizedEmail },
       });
       if (emailTaken) {
         return NextResponse.json(
           { error: "Email sudah digunakan user lain" },
-          { status: 400 }
+          { status: 409 }
         );
       }
     }
@@ -113,12 +149,15 @@ export async function PUT(
     // Build update payload
     const updateData: Record<string, unknown> = {};
     if (data.name !== undefined) updateData.name = data.name;
-    if (data.email !== undefined) updateData.email = data.email;
+    if (normalizedEmail !== undefined) updateData.email = normalizedEmail;
     if (data.role !== undefined) updateData.role = data.role;
+    if (data.outletId !== undefined) updateData.outletId = data.outletId || null;
     if (data.isActive !== undefined) updateData.isActive = data.isActive;
     if (data.avatar !== undefined) updateData.avatar = data.avatar;
-    if (data.supervisorPin) {
-      updateData.supervisorPin = await bcrypt.hash(data.supervisorPin, 10);
+    if (data.supervisorPin !== undefined) {
+      updateData.supervisorPin = data.supervisorPin
+        ? await bcrypt.hash(data.supervisorPin, 10)
+        : null;
     }
     if (data.password) {
       updateData.passwordHash = await bcrypt.hash(data.password, 12);
@@ -132,6 +171,8 @@ export async function PUT(
         name: true,
         email: true,
         role: true,
+        outletId: true,
+        outlet: { select: { id: true, name: true, code: true } },
         isActive: true,
         createdAt: true,
       },
@@ -150,11 +191,7 @@ export async function PUT(
 
     return NextResponse.json({ success: true, data: user });
   } catch (error) {
-    console.error("PUT /api/users/[id] error:", error);
-    return NextResponse.json(
-      { error: "Gagal mengupdate user" },
-      { status: 500 }
-    );
+    return handleApiError(error, "PUT /api/users/[id]", "Gagal mengupdate user");
   }
 }
 
@@ -189,6 +226,24 @@ export async function DELETE(
         { error: "User tidak ditemukan" },
         { status: 404 }
       );
+    }
+
+    if (id === sessionUser.id) {
+      return NextResponse.json(
+        { error: "Anda tidak dapat menonaktifkan akun Anda sendiri" },
+        { status: 400 }
+      );
+    }
+    if (user.role === "ADMIN" && user.isActive) {
+      const otherActiveAdmins = await prisma.user.count({
+        where: { storeId: scope.storeId, role: "ADMIN", isActive: true, id: { not: id } },
+      });
+      if (otherActiveAdmins === 0) {
+        return NextResponse.json(
+          { error: "Tidak dapat menonaktifkan Admin aktif terakhir di toko ini" },
+          { status: 409 }
+        );
+      }
     }
 
     await prisma.user.update({

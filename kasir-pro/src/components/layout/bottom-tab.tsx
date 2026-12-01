@@ -14,11 +14,12 @@ export function BottomTab({ currentUser }: BottomTabProps) {
   const pathname = usePathname();
 
   // Suppress floating bottom tab on dedicated fullscreen workstations (KDS & POS)
-  if (pathname.startsWith("/kds") || pathname.startsWith("/pos")) {
+  // or while user session is not yet loaded.
+  if (!currentUser || pathname.startsWith("/kds") || pathname.startsWith("/pos")) {
     return null;
   }
 
-  const visibleTabs = getBottomTabsForRole(currentUser?.role);
+  const visibleTabs = getBottomTabsForRole(currentUser.role);
 
   if (visibleTabs.length === 0) {
     return null;
@@ -42,7 +43,7 @@ export function BottomTab({ currentUser }: BottomTabProps) {
                 <Link
                   key={tab.href}
                   href={tab.href}
-                  className="flex flex-col items-center gap-0.5 py-0.5"
+                  className="flex min-h-10 flex-col items-center gap-0.5 py-0.5"
                 >
                   <div
                     className={cn(
@@ -71,7 +72,7 @@ export function BottomTab({ currentUser }: BottomTabProps) {
                 key={tab.href}
                 href={tab.href}
                 className={cn(
-                  "flex flex-col items-center gap-0.5 rounded-xl px-2 py-1 transition-colors",
+                  "flex min-h-10 flex-col items-center gap-0.5 rounded-xl px-2 py-1 transition-colors",
                   isActive
                     ? "bg-primary/10 text-primary font-bold"
                     : "text-muted-foreground hover:text-foreground"

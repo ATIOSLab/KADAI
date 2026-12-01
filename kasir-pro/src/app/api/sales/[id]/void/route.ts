@@ -56,7 +56,7 @@ export async function POST(
         request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
         request.headers.get("x-real-ip") ||
         "unknown";
-      const pinCheck = await verifySupervisorPin(pin, clientIp, scope.storeId);
+      const pinCheck = await verifySupervisorPin(pin, clientIp, scope.storeId, sessionUser.id);
       if (!pinCheck.valid) {
         return NextResponse.json(
           { error: pinCheck.error || "PIN Supervisor tidak valid" },
@@ -161,13 +161,16 @@ export async function POST(
           "SALE_ALREADY_VOIDED"
         );
       }
-      // Mark sale as voided
+      // Mark sale as voided (bila booking catering, tandai CANCELLED juga)
       const voidedSale = await tx.sale.update({
         where: { id },
         data: {
           isVoided: true,
           voidedAt: new Date(),
           voidReason: reason,
+          ...(sale.cateringStatus && sale.cateringStatus !== "CANCELLED"
+            ? { cateringStatus: "CANCELLED" }
+            : {}),
         },
       });
 

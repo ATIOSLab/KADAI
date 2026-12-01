@@ -163,6 +163,47 @@ export async function POST(request: NextRequest) {
             "INSUFFICIENT_STOCK"
           );
         }
+      } else if (data.quantityChange > 0) {
+        // Penyesuaian positif (mis. hasil stock opname lebih banyak dari catatan):
+        // tambahkan ke batch terbaru pada cabang yang sama, atau buat batch
+        // penyesuaian baru dengan harga warisan produk bila belum ada batch.
+        const targetBatch = await tx.productBatch.findFirst({
+          where: {
+            productId: data.productId,
+            outletId: effectiveOutletId,
+          },
+          orderBy: { purchaseDate: "desc" },
+          select: { id: true, costPrice: true, sellingPrice: true },
+        });
+
+        if (targetBatch) {
+          await tx.productBatch.update({
+            where: { id: targetBatch.id },
+            data: {
+              quantity: { increment: data.quantityChange },
+              remainingQty: { increment: data.quantityChange },
+            },
+          });
+        } else {
+          const priceRef = await tx.productBatch.findFirst({
+            where: { productId: data.productId },
+            orderBy: { createdAt: "desc" },
+            select: { costPrice: true, sellingPrice: true },
+          });
+          await tx.productBatch.create({
+            data: {
+              productId: data.productId,
+              outletId: effectiveOutletId,
+              batchNumber: `ADJ-${created.product.sku}-${Date.now().toString(36).toUpperCase()}`,
+              quantity: data.quantityChange,
+              remainingQty: data.quantityChange,
+              costPrice: priceRef?.costPrice ?? 0,
+              sellingPrice: priceRef?.sellingPrice ?? 0,
+              purchaseDate: new Date(),
+              notes: data.notes || `Penyesuaian stok positif (${data.reason})`,
+            },
+          });
+        }
       }
 
       return created;
@@ -213,8 +254,18 @@ export async function GET(request: NextRequest) {
     }
 
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get("page") || "1");
-    const limit = parseInt(searchParams.get("limit") || "20");
+    const page = Number(searchParams.get("page") || "1");
+    const limit = Number(searchParams.get("limit") || "20");
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > 100000 ||
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      limit > 100
+    ) {
+      return NextResponse.json({ error: "Pagination tidak valid" }, { status: 400 });
+    }
 
     const outletFilter = searchParams.get("outletId");
     const where = {

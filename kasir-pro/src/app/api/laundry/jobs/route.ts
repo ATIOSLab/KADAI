@@ -1,10 +1,23 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getSessionUserFromRequest } from "@/lib/session";
-import { LaundryStatus, JobPaymentStatus, PaymentType } from "@prisma/client";
+import { LaundryStatus, JobPaymentStatus, PaymentType, Prisma } from "@prisma/client";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import { z } from "zod";
 import { ADMIN_CASHIER_ROLES, hasRequiredRole } from "@/lib/rbac";
+import { logActivity } from "@/lib/activity-logger";
+import { FINANCE_SYSTEM_CATEGORY_KEYS, getSystemFinanceCategoryId } from "@/lib/finance";
+import { ApiBusinessError, handleApiError } from "@/lib/api-response";
+
+const ALLOWED_LAUNDRY_TRANSITIONS: Record<LaundryStatus, LaundryStatus[]> = {
+  RECEIVED: ["WASHING", "DRYING", "IRONING", "READY_FOR_PICKUP", "CANCELLED"],
+  WASHING: ["DRYING", "IRONING", "READY_FOR_PICKUP", "CANCELLED"],
+  DRYING: ["IRONING", "READY_FOR_PICKUP", "CANCELLED"],
+  IRONING: ["READY_FOR_PICKUP", "CANCELLED"],
+  READY_FOR_PICKUP: ["COMPLETED", "CANCELLED"],
+  COMPLETED: [],
+  CANCELLED: [],
+};
 
 export async function GET(req: NextRequest) {
   try {
@@ -28,11 +41,16 @@ export async function GET(req: NextRequest) {
     }
 
     const { searchParams } = new URL(req.url);
-    const status = searchParams.get("status") as LaundryStatus | null;
+    const statusParam = searchParams.get("status");
     const search = searchParams.get("search");
 
+    if (statusParam && !Object.values(LaundryStatus).includes(statusParam as LaundryStatus)) {
+      return NextResponse.json({ error: "Filter status laundry tidak valid" }, { status: 400 });
+    }
+    const status = statusParam as LaundryStatus | null;
+
     // Scope tenant lewat relasi: LaundryJobOrder -> Outlet -> Store
-    const where: any = { outlet: { storeId: scope.storeId } };
+    const where: Prisma.LaundryJobOrderWhereInput = { outlet: { storeId: scope.storeId } };
     if (status) {
       where.status = status;
     }
@@ -107,7 +125,29 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Job order tidak ditemukan" }, { status: 404 });
     }
 
-    const updateData: any = {};
+    if (status && status !== existing.status) {
+      const allowed = ALLOWED_LAUNDRY_TRANSITIONS[existing.status] ?? [];
+      if (!allowed.includes(status)) {
+        throw new ApiBusinessError(
+          `Status laundry tidak dapat berpindah dari ${existing.status} ke ${status}`,
+          409,
+          "INVALID_LAUNDRY_TRANSITION"
+        );
+      }
+    }
+
+    const remainingBefore = Number(existing.remainingAmount ?? 0);
+    if (status === "COMPLETED" && remainingBefore > 0) {
+      if (!pickupPaymentMethod || pickupPaymentMethod === "TEMPO") {
+        throw new ApiBusinessError(
+          "Pelunasan pengambilan laundry wajib memilih metode bayar tunai/non-tunai (bukan TEMPO)",
+          400,
+          "LAUNDRY_PICKUP_PAYMENT_REQUIRED"
+        );
+      }
+    }
+
+    const updateData: Prisma.LaundryJobOrderUpdateInput = {};
     const now = new Date();
 
     if (rackLocation !== undefined) {
@@ -122,7 +162,6 @@ export async function PATCH(req: NextRequest) {
       if (status === "READY_FOR_PICKUP" && !existing.readyAt) updateData.readyAt = now;
       if (status === "COMPLETED") {
         updateData.pickedUpAt = now;
-        // Mark payment as paid full if picked up
         updateData.paymentStatus = JobPaymentStatus.PAID_FULL;
         updateData.remainingAmount = 0;
         if (pickupPaymentMethod) {
@@ -132,17 +171,57 @@ export async function PATCH(req: NextRequest) {
       }
     }
 
-    const updated = await prisma.laundryJobOrder.update({
-      where: { id },
-      data: updateData,
+    const updated = await prisma.$transaction(async (tx) => {
+      const saved = await tx.laundryJobOrder.update({
+        where: { id },
+        data: updateData,
+      });
+
+      // Catat pelunasan sisa tagihan saat barang diambil ke Buku Kas agar
+      // laporan keuangan & arus kas sinkron dengan uang yang benar-benar diterima.
+      if (status === "COMPLETED" && remainingBefore > 0) {
+        const saleCategoryId = await getSystemFinanceCategoryId(
+          tx,
+          FINANCE_SYSTEM_CATEGORY_KEYS.SALE_INCOME
+        );
+        await tx.financeEntry.create({
+          data: {
+            amount: existing.remainingAmount,
+            direction: "IN",
+            source: "SALE",
+            title: `Pelunasan Laundry ${existing.jobCode}`,
+            notes: `Pelunasan ambil (${pickupPaymentMethod}${pickupPaymentRef ? ` — ${pickupPaymentRef}` : ""})`,
+            entryDate: now,
+            categoryId: saleCategoryId,
+            createdByUserId: sessionUser.id,
+            saleId: existing.saleId,
+            storeId: scope.storeId,
+          },
+        });
+      }
+
+      return saved;
     });
 
+    if (status && status !== existing.status) {
+      await logActivity({
+        userId: sessionUser.id,
+        action: status === "COMPLETED" ? "LAUNDRY_PICKED_UP" : "LAUNDRY_STATUS_CHANGED",
+        entity: "LaundryJobOrder",
+        entityId: updated.id,
+        details: {
+          jobCode: existing.jobCode,
+          from: existing.status,
+          to: status,
+          rackLocation: updated.rackLocation,
+          settledAmount: status === "COMPLETED" ? remainingBefore : 0,
+          pickupPaymentMethod: pickupPaymentMethod ?? null,
+        },
+      });
+    }
+
     return NextResponse.json({ success: true, data: updated });
-  } catch (error: any) {
-    console.error("PATCH /api/laundry/jobs error:", error);
-    return NextResponse.json(
-      { error: "Gagal memperbarui status laundry" },
-      { status: 500 }
-    );
+  } catch (error) {
+    return handleApiError(error, "PATCH /api/laundry/jobs", "Gagal memperbarui status laundry");
   }
 }

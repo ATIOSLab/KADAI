@@ -1,5 +1,6 @@
 import { prisma } from "./prisma";
 import { Decimal } from "@prisma/client/runtime/library";
+import { calculateGrossProfit, calculateNetRevenue } from "./pricing-rates";
 
 /**
  * Calculate HPP for a specific sale
@@ -45,12 +46,11 @@ export async function calculateSaleHPP(saleId: string) {
     invoiceNumber: sale.invoiceNumber,
     totalRevenue: sale.totalAmount,
     taxCollected: sale.taxAmount,
-    // Omzet neto = uang diterima - PB1 (pajak bukan pendapatan usaha)
-    netRevenue: sale.totalAmount.sub(sale.taxAmount),
+    // Omzet neto & laba kotor kanonik (KD-1/KD-4): satu helper dipakai semua
+    // jalur (penyimpanan, KPI, grafik, rekap pajak, dashboard).
+    netRevenue: calculateNetRevenue(sale),
     totalHPP,
-    // Definisi laba kotor harus identik dengan yang disimpan di Sale.grossProfit:
-    // pendapatan usaha (subtotal - diskon + service charge) dikurangi HPP.
-    grossProfit: sale.totalAmount.sub(sale.taxAmount).sub(totalHPP),
+    grossProfit: calculateGrossProfit(sale, totalHPP),
     items: itemDetails,
   };
 }

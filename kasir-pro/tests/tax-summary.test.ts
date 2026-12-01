@@ -40,10 +40,13 @@ test("profil pajak cabang dipakai, bukan tarif toko", () => {
   assert.equal(describeEffectiveTaxProfile([]).label, "Tanpa pajak");
 });
 
-test("rekap pajak memakai peredaran bruto subtotal + service charge", () => {
+test("rekap pajak memakai peredaran bruto kanonik tanpa PB1", () => {
   const route = read("src/app/api/finance/tax-summary/route.ts");
-  // PB1 adalah titipan negara: tidak masuk omzet, tetapi service charge masuk.
-  assert.match(route, /grossRevenue \+= gross \+ srv/);
+  // Peredaran bruto = penjualan bersih tanpa PB1 (helper kanonik); service
+  // charge termasuk, dan pada mode inklusif PB1 terkandung ikut dikeluarkan.
+  assert.match(route, /grossRevenue \+= gross/);
+  assert.match(route, /const gross = Number\(calculateNetRevenue\(sale\)\)/);
+  assert.match(route, /const profit = Number\(calculateGrossProfit\(sale, hpp\)\)/);
   assert.match(route, /describeEffectiveTaxProfile/);
   assert.match(route, /prisma\.outlet\.findMany/);
   assert.match(route, /taxLabel/);

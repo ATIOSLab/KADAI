@@ -44,11 +44,17 @@ export async function claimNextBotJob() {
   const staleLockCutoff = addMinutes(now, -LOCK_STALE_MINUTES);
   const candidates = await prisma.botJob.findMany({
     where: {
-      status: BotJobStatus.PENDING,
-      nextRetryAt: {
-        lte: now,
-      },
-      OR: [{ lockedAt: null }, { lockedAt: { lt: staleLockCutoff } }],
+      OR: [
+        {
+          status: BotJobStatus.PENDING,
+          nextRetryAt: { lte: now },
+        },
+        {
+          // Reclaim job yang macet di PROCESSING setelah worker crash/timeout
+          status: BotJobStatus.PROCESSING,
+          lockedAt: { lt: staleLockCutoff },
+        },
+      ],
     },
     orderBy: [{ nextRetryAt: "asc" }, { createdAt: "asc" }],
     take: 5,
@@ -58,8 +64,10 @@ export async function claimNextBotJob() {
     const claimed = await prisma.botJob.updateMany({
       where: {
         id: candidate.id,
-        status: BotJobStatus.PENDING,
-        OR: [{ lockedAt: null }, { lockedAt: { lt: staleLockCutoff } }],
+        OR: [
+          { status: BotJobStatus.PENDING, nextRetryAt: { lte: now } },
+          { status: BotJobStatus.PROCESSING, lockedAt: { lt: staleLockCutoff } },
+        ],
       },
       data: {
         status: BotJobStatus.PROCESSING,

@@ -4,6 +4,7 @@ import { useState, useEffect } from "react";
 import { ShoppingBag, Trash2 } from "lucide-react";
 import { CartItemRow } from "@/components/pos/cart-item";
 import { CheckoutDialog } from "@/components/pos/checkout-dialog";
+import { useConfirm } from "@/components/shared/confirm-dialog";
 import { useCart } from "@/hooks/use-cart";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -22,8 +23,9 @@ export function Cart({ onClose }: CartProps) {
   const getItemCount = useCart((state) => state.getItemCount);
   const setPricing = useCart((state) => state.setPricing);
   const discountTotal = useCart((state) => state.discountTotal);
-    const setDiscountTotal = useCart((state) => state.setDiscountTotal);
-    const [showCheckout, setShowCheckout] = useState(false);
+  const setDiscountTotal = useCart((state) => state.setDiscountTotal);
+  const confirm = useConfirm();
+  const [showCheckout, setShowCheckout] = useState(false);
     // Batas diskon tenant: dipakai untuk peringatan dini di keranjang.
     const [maxCashierDiscountPercent, setMaxCashierDiscountPercent] = useState<number | null>(null);
 
@@ -76,6 +78,10 @@ export function Cart({ onClose }: CartProps) {
           input.select();
         }
       } else if (e.key === "F4") {
+        // Ignore F4 if another modal/dialog is already open or user is typing in a modal field
+        if (document.querySelector('[role="dialog"]')) {
+          return;
+        }
         e.preventDefault();
         if (items.length > 0) {
           setShowCheckout(true);
@@ -104,8 +110,18 @@ export function Cart({ onClose }: CartProps) {
             <Button
               variant="ghost"
               size="sm"
-              onClick={clearCart}
-              className="text-destructive text-xs h-8 px-2"
+              onClick={async () => {
+                const ok = await confirm(
+                  `Kosongkan ${itemCount} item dari keranjang belanja saat ini?`,
+                  {
+                    title: "Kosongkan keranjang?",
+                    confirmLabel: "Ya, kosongkan",
+                    variant: "danger",
+                  }
+                );
+                if (ok) clearCart();
+              }}
+              className="text-destructive text-xs min-h-10 px-3"
             >
               <Trash2 className="size-3.5 mr-1" />
               <span>Kosongkan</span>
@@ -116,7 +132,7 @@ export function Cart({ onClose }: CartProps) {
               variant="ghost"
               size="sm"
               onClick={onClose}
-              className="md:hidden text-xs h-8 px-2"
+              className="md:hidden text-xs min-h-10 min-w-10 px-3"
             >
               Tutup
             </Button>
@@ -168,7 +184,7 @@ export function Cart({ onClose }: CartProps) {
                               const value = Math.min(Number(digit || 0), Math.floor(subtotal));
                               setDiscountTotal(Number.isFinite(value) ? value : 0);
                             }}
-                            className="h-7 w-28 text-right font-mono text-xs tabular-nums"
+                            className="w-28 min-h-10 text-right font-mono text-xs tabular-nums"
                           />
                         </div>
                         {discountTotal > 0 && maxCashierDiscountPercent !== null && subtotal > 0 && (

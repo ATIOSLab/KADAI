@@ -1,16 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Ruler, Plus, Edit2, Trash2, Info } from "lucide-react";
 import { PageHeader } from "@/components/shared/page-header";
-import { EmptyState } from "@/components/shared/empty-state";
-import { TableSkeleton } from "@/components/shared/loading-skeleton";
+import { DataTable, type DataTableColumn } from "@/components/shared/data-table";
+import { TableToolbar } from "@/components/shared/table-toolbar";
+import { paginateItems } from "@/lib/pagination";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogHeader,
   DialogTitle,
@@ -20,6 +22,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { apiFetch, ApiError } from "@/lib/api";
 
 interface UnitItem {
   id: string;
@@ -43,6 +46,11 @@ export default function UnitsPage() {
   const confirm = useConfirm();
   const [units, setUnits] = useState<UnitItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [sourceFilter, setSourceFilter] = useState<"ALL" | "PLATFORM" | "CUSTOM">("ALL");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [editing, setEditing] = useState<UnitItem | null>(null);
   const [nama, setNama] = useState("");
@@ -51,12 +59,13 @@ export default function UnitsPage() {
   const fetchUnits = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await fetch("/api/units", { cache: "no-store" });
-      const data = await res.json().catch(() => ({}));
-      if (res.ok) setUnits(data.data || []);
-      else toast.error(data.error || "Gagal memuat daftar satuan");
-    } catch {
-      toast.error("Gagal memuat daftar satuan");
+      setLoadError(null);
+      const data = await apiFetch<{ data: any[] }>("/api/units", { cache: "no-store" });
+      setUnits(data.data || []);
+    } catch (err) {
+      const msg = err instanceof ApiError ? err.message : "Gagal memuat daftar satuan";
+      setLoadError(msg);
+      toast.error(msg);
     } finally {
       setLoading(false);
     }
@@ -88,27 +97,17 @@ export default function UnitsPage() {
 
     try {
       setMenyimpan(true);
-      const res = editing
-        ? await fetch("/api/units", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ id: editing.id, name: bersih }),
-          })
-        : await fetch("/api/units", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name: bersih }),
-          });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data.error || "Gagal menyimpan satuan");
-        return;
-      }
+      const data = await apiFetch<{ message?: string }>(
+        "/api/units",
+        editing
+          ? { method: "PUT", body: { id: editing.id, name: bersih } }
+          : { method: "POST", body: { name: bersih } }
+      );
       toast.success(data.message || (editing ? "Satuan diperbarui" : "Satuan ditambahkan"));
       setDialogOpen(false);
       fetchUnits();
-    } catch {
-      toast.error("Gagal menyimpan satuan");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Gagal menyimpan satuan");
     } finally {
       setMenyimpan(false);
     }
@@ -126,33 +125,32 @@ export default function UnitsPage() {
     if (!setuju) return;
 
     try {
-      const res = await fetch(`/api/units?id=${encodeURIComponent(unit.id)}`, { method: "DELETE" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        toast.error(data.error || "Gagal menghapus satuan");
-        return;
-      }
+      const data = await apiFetch<{ message?: string }>(
+        `/api/units?id=${encodeURIComponent(unit.id)}`,
+        { method: "DELETE" }
+      );
       toast.success(data.message || "Satuan dihapus");
       fetchUnits();
-    } catch {
-      toast.error("Gagal menghapus satuan");
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Gagal menghapus satuan");
     }
   };
 
   return (
-    <div className="p-6 space-y-6 max-w-5xl mx-auto">
+    <div className="space-y-6 animate-slide-up">
       <PageHeader
+        eyebrow="Katalog & Rantai Pasok"
         title="Satuan & Kemasan"
         description="Daftar satuan yang bisa dipilih saat membuat produk. Ganti nama di sini dan semua produk yang memakainya ikut berubah."
         icon={Ruler}
       >
         <Button onClick={bukaTambah} className="shadow-sm">
-          <Plus className="size-4 mr-1.5" /> Tambah Satuan
+          <Plus className="size-4" /> Tambah Satuan
         </Button>
       </PageHeader>
 
-      <Card className="p-4 border-amber-200 bg-amber-50/60">
-        <div className="flex gap-2 text-xs text-amber-900">
+      <Card className="p-4 border-amber-200 bg-amber-50/60 dark:border-amber-500/30 dark:bg-amber-950/25">
+        <div className="flex gap-2 text-xs text-amber-900 dark:text-amber-200">
           <Info className="size-4 shrink-0 mt-0.5" />
           <p>
             Satuan <strong>bawaan platform</strong> hanya bisa dipakai, tidak bisa diubah atau dihapus. Satuan yang
@@ -161,77 +159,164 @@ export default function UnitsPage() {
         </div>
       </Card>
 
-      {loading ? (
-        <TableSkeleton rows={4} cols={4} />
-      ) : units.length === 0 ? (
-        <EmptyState
-          icon={Ruler}
-          title="Belum ada satuan"
-          description="Tambahkan satuan pertama, misalnya pcs, kg, atau gelas."
-        />
-      ) : (
-        <Card className="overflow-hidden">
-          <table className="w-full text-sm">
-            <thead className="bg-slate-50 border-b">
-              <tr className="text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="py-3 px-4">Nama Satuan</th>
-                <th className="py-3 px-4 text-center">Dipakai Produk</th>
-                <th className="py-3 px-4 text-center">Sumber</th>
-                <th className="py-3 px-4 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              {units.map((unit) => (
-                <tr key={unit.id} className="border-b last:border-0 hover:bg-slate-50/60">
-                  <td className="py-3 px-4 font-semibold text-slate-900">{unit.name}</td>
-                  <td className="py-3 px-4 text-center font-mono tabular-nums">
-                    {unit.dipakai > 0 ? `${unit.dipakai} produk` : <span className="text-slate-400">belum dipakai</span>}
-                  </td>
-                  <td className="py-3 px-4 text-center">
-                    <Badge variant={unit.bisaDiubah ? "default" : "secondary"} className="text-[10px]">
-                      {unit.bisaDiubah ? "Milik Anda" : "Bawaan Platform"}
-                    </Badge>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div className="flex items-center justify-end gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-xs h-7"
-                        disabled={!unit.bisaDiubah}
-                        title={unit.bisaDiubah ? undefined : "Satuan bawaan platform tidak bisa diubah"}
-                        onClick={() => bukaUbah(unit)}
-                      >
-                        <Edit2 className="size-3.5 mr-1" /> Ubah
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-xs h-7 text-rose-600 hover:text-rose-700"
-                        disabled={!unit.bisaDiubah}
-                        title={
-                          unit.bisaDiubah
-                            ? unit.dipakai > 0
-                              ? `Masih dipakai ${unit.dipakai} produk`
-                              : undefined
-                            : "Satuan bawaan platform tidak bisa dihapus"
-                        }
-                        onClick={() => hapus(unit)}
-                      >
-                        <Trash2 className="size-3.5 mr-1" /> Hapus
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
+      <Card>
+        <CardContent className="p-4 sm:p-5 space-y-4">
+          <TableToolbar
+            searchValue={search}
+            onSearchChange={(val) => {
+              setSearch(val);
+              setPage(1);
+            }}
+            searchPlaceholder="Cari nama satuan (pcs, kg, botol)..."
+            activeFilterCount={sourceFilter !== "ALL" ? 1 : 0}
+            onResetFilters={() => {
+              setSearch("");
+              setSourceFilter("ALL");
+              setPage(1);
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(["ALL", "CUSTOM", "PLATFORM"] as const).map((src) => (
+                <Button
+                  key={src}
+                  type="button"
+                  size="sm"
+                  variant={sourceFilter === src ? "default" : "outline"}
+                  className="h-9"
+                  onClick={() => {
+                    setSourceFilter(src);
+                    setPage(1);
+                  }}
+                >
+                  {src === "ALL" ? "Semua" : src === "CUSTOM" ? "Milik Anda" : "Bawaan Platform"}
+                </Button>
               ))}
-            </tbody>
-          </table>
-        </Card>
-      )}
+            </div>
+          </TableToolbar>
+
+          {(() => {
+            const q = search.trim().toLowerCase();
+            const filtered = units.filter((u) => {
+              if (sourceFilter === "CUSTOM" && !u.bisaDiubah) return false;
+              if (sourceFilter === "PLATFORM" && u.bisaDiubah) return false;
+              if (!q) return true;
+              return u.name.toLowerCase().includes(q);
+            });
+            const paged = paginateItems(filtered, page, pageSize);
+            const columns: DataTableColumn<UnitItem>[] = [
+              {
+                id: "name",
+                header: "Nama Satuan",
+                sortable: true,
+                sortValue: (u) => u.name,
+                cell: (u) => <span className="font-semibold text-foreground">{u.name}</span>,
+              },
+              {
+                id: "dipakai",
+                header: "Dipakai Produk",
+                align: "center",
+                sortable: true,
+                sortValue: (u) => u.dipakai,
+                cell: (u) => (
+                  <span className="font-mono tabular-nums text-sm">
+                    {u.dipakai > 0 ? (
+                      `${u.dipakai} produk`
+                    ) : (
+                      <span className="text-muted-foreground">belum dipakai</span>
+                    )}
+                  </span>
+                ),
+              },
+              {
+                id: "source",
+                header: "Sumber",
+                align: "center",
+                sortable: true,
+                sortValue: (u) => (u.bisaDiubah ? 1 : 0),
+                cell: (u) => (
+                  <Badge variant={u.bisaDiubah ? "ember" : "muted"} className="text-[11px]">
+                    {u.bisaDiubah ? "Milik Anda" : "Bawaan Platform"}
+                  </Badge>
+                ),
+              },
+              {
+                id: "actions",
+                header: "Aksi",
+                align: "right",
+                cell: (u) => (
+                  <div className="flex items-center justify-end gap-1.5">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-9 text-xs"
+                      disabled={!u.bisaDiubah}
+                      title={u.bisaDiubah ? "Ubah nama satuan" : "Satuan bawaan platform tidak bisa diubah"}
+                      onClick={() => bukaUbah(u)}
+                    >
+                      <Edit2 className="size-3.5" /> Ubah
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-9 text-xs text-rose-600 border-rose-200 hover:bg-rose-50 hover:text-rose-700"
+                      disabled={!u.bisaDiubah}
+                      title={
+                        u.bisaDiubah
+                          ? u.dipakai > 0
+                            ? `Masih dipakai ${u.dipakai} produk`
+                            : "Hapus satuan"
+                          : "Satuan bawaan platform tidak bisa dihapus"
+                      }
+                      onClick={() => hapus(u)}
+                    >
+                      <Trash2 className="size-3.5" /> Hapus
+                    </Button>
+                  </div>
+                ),
+              },
+            ];
+            return (
+              <DataTable
+                data={paged.data}
+                columns={columns}
+                rowKey={(u) => u.id}
+                loading={loading}
+                skeletonRows={6}
+                error={loadError}
+                onRetry={fetchUnits}
+                emptyIcon={Ruler}
+                emptyTitle="Belum ada satuan"
+                emptyDescription="Tambahkan satuan pertama, misalnya pcs, kg, atau gelas."
+                emptyActionLabel="Tambah Satuan"
+                onEmptyAction={bukaTambah}
+                isFiltered={Boolean(q) || sourceFilter !== "ALL"}
+                onResetFilters={() => {
+                  setSearch("");
+                  setSourceFilter("ALL");
+                  setPage(1);
+                }}
+                minWidthClassName="min-w-[540px]"
+                pagination={{
+                  page: paged.pagination.page,
+                  pageSize: paged.pagination.limit,
+                  totalItems: paged.pagination.total,
+                  totalPages: paged.pagination.totalPages,
+                  itemLabel: "satuan",
+                  onPageChange: setPage,
+                  onPageSizeChange: (nextSize) => {
+                    setPageSize(nextSize);
+                    setPage(1);
+                  },
+                }}
+              />
+            );
+          })()}
+        </CardContent>
+      </Card>
 
       <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
         <DialogContent className="max-w-sm">
-          <form onSubmit={simpan}>
+          <form onSubmit={simpan} className="flex flex-col overflow-hidden">
             <DialogHeader>
               <DialogTitle>{editing ? "Ubah Nama Satuan" : "Tambah Satuan"}</DialogTitle>
               <DialogDescription>
@@ -240,7 +325,7 @@ export default function UnitsPage() {
                   : "Nama pendek yang dikenali kasir, misalnya pcs, kg, atau gelas."}
               </DialogDescription>
             </DialogHeader>
-            <div className="py-4 space-y-2">
+            <DialogBody className="space-y-2">
               <Label htmlFor="nama-satuan">Nama Satuan *</Label>
               <Input
                 id="nama-satuan"
@@ -250,7 +335,7 @@ export default function UnitsPage() {
                 maxLength={50}
                 autoFocus
               />
-            </div>
+            </DialogBody>
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
                 Batal

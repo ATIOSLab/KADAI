@@ -31,7 +31,7 @@ COPY --from=builder /app/.next ./.next
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/docker ./docker
-COPY --from=builder /app/scripts ./scripts
+COPY --from=builder /app/scripts/create-superadmin.js ./scripts/create-superadmin.js
 COPY --from=builder /app/next.config.ts ./next.config.ts
 COPY --from=builder /app/src ./src
 COPY --from=builder /app/tsconfig.json ./tsconfig.json
@@ -44,5 +44,8 @@ RUN addgroup -S -g 1001 kadai && adduser -S -u 1001 -G kadai kadai \
 USER kadai
 
 EXPOSE 3000
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=30s --retries=10 \
+  CMD node -e "fetch('http://127.0.0.1:' + (process.env.PORT || 3000) + '/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
 
 CMD ["./docker/start.sh"]

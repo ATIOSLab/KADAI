@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Bell, CheckCheck } from "lucide-react";
+import { Bell, CheckCheck, RotateCcw } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -21,7 +22,7 @@ interface NotificationMenuProps {
   currentUser: SessionUser | null;
 }
 
-interface NotificationLog {
+export interface NotificationLog {
   id: string;
   action: string;
   entity: string;
@@ -43,6 +44,122 @@ interface NotificationResponse {
 
 function getStorageKey(userId: string) {
   return `kasir-pro:notifications:last-read:${userId}`;
+}
+
+/**
+ * Badan dropdown notifikasi tanpa hook: menerima keadaan (memuat/error/kosong/
+ * daftar) sebagai prop supaya tiap keadaan bisa dirender & diuji terpisah.
+ * "Memuat", "belum ada notifikasi" (daftar kosong), dan "gagal memuat" adalah
+ * tiga keadaan BERBEDA — kegagalan muat tidak boleh tampak seperti fitur yang
+ * belum ada (R-036, PRODUCT_AUDIT@PA-015).
+ */
+export function NotificationListBody({
+  loading,
+  error,
+  logs,
+  visibleLogs,
+  onRetry,
+}: {
+  loading: boolean;
+  error: string | null;
+  logs: NotificationLog[];
+  visibleLogs: NotificationLog[];
+  onRetry: () => void;
+}) {
+  if (loading) {
+    return (
+      <div className="space-y-0">
+        {Array.from({ length: 4 }).map((_, index) => (
+          <div
+            key={`notification-skeleton-${index}`}
+            className="border-b border-border-default px-4 py-4"
+          >
+            <Skeleton className="mb-2 h-4 w-36" />
+            <Skeleton className="mb-2 h-3 w-full" />
+            <Skeleton className="h-3 w-24" />
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  if (error) {
+    // Kegagalan muat: pesan jujur + tombol coba lagi, bukan "belum tersedia".
+    return (
+      <div className="px-4 py-8 text-center">
+        <p className="font-bold text-text-primary">Gagal memuat notifikasi</p>
+        <p className="mt-1 text-sm text-text-muted">{error}</p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={onRetry}
+          className="mt-3 gap-2"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          Coba lagi
+        </Button>
+      </div>
+    );
+  }
+
+  if (logs.length === 0) {
+    return (
+      <div className="px-4 py-8 text-center">
+        <p className="font-bold text-text-primary">Belum ada notifikasi</p>
+        <p className="mt-1 text-sm text-text-muted">
+          Aktivitas terbaru akan muncul di sini.
+        </p>
+      </div>
+    );
+  }
+
+  if (visibleLogs.length === 0) {
+    return (
+      <div className="px-4 py-8 text-center">
+        <p className="font-bold text-text-primary">Tidak ada notifikasi baru</p>
+        <p className="mt-1 text-sm text-text-muted">
+          Semua notifikasi sudah ditandai dibaca.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {visibleLogs.map((log) => {
+        const description = formatActivityDescription(log);
+
+        return (
+          <div
+            key={log.id}
+            className="border-b border-border-default px-4 py-4 last:border-b-0"
+          >
+            <div className="flex gap-3">
+              <span className="mt-2 flex h-2 w-2 shrink-0 items-center justify-center">
+                <span className="size-2 rounded-full bg-text-primary" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-3">
+                  <p className="line-clamp-2 text-sm font-extrabold text-text-primary">
+                    {formatActivityAction(log.action)}
+                  </p>
+                  <span className="shrink-0 text-xs text-text-muted">
+                    {formatActivityRelativeTime(log.createdAt)}
+                  </span>
+                </div>
+                <p className="mt-1 text-sm text-text-secondary">
+                  {description
+                    ? `${log.user?.name ?? "Sistem"} • ${description}`
+                    : (log.user?.name ?? "Sistem")}
+                </p>
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
 }
 
 export function NotificationMenu({
@@ -68,8 +185,9 @@ export function NotificationMenu({
 
   const fetchNotifications = useCallback(
     async (showLoader = false) => {
-      if (!currentUser) {
+      if (!currentUser || currentUser.role === "SUPER_ADMIN") {
         setLogs([]);
+        setError(null);
         setLoading(false);
         return;
       }
@@ -100,7 +218,7 @@ export function NotificationMenu({
   useEffect(() => {
     void fetchNotifications(true);
 
-    if (!currentUser) {
+    if (!currentUser || currentUser.role === "SUPER_ADMIN") {
       return;
     }
 
@@ -131,15 +249,17 @@ export function NotificationMenu({
     return logs.filter((log) => new Date(log.createdAt).getTime() > lastReadTime);
   }, [lastReadAt, logs]);
 
+  const currentUserId = currentUser?.id;
+
   const markAllAsRead = useCallback(() => {
-    if (!currentUser?.id) {
+    if (!currentUserId) {
       return;
     }
 
     const latestTimestamp = logs[0]?.createdAt ?? new Date().toISOString();
-    window.localStorage.setItem(getStorageKey(currentUser.id), latestTimestamp);
+    window.localStorage.setItem(getStorageKey(currentUserId), latestTimestamp);
     setLastReadAt(latestTimestamp);
-  }, [currentUser?.id, logs]);
+  }, [currentUserId, logs]);
 
   return (
     <DropdownMenu
@@ -190,64 +310,13 @@ export function NotificationMenu({
         </div>
 
         <div className="max-h-[22rem] overflow-y-auto">
-          {loading ? (
-            <div className="space-y-0">
-              {Array.from({ length: 4 }).map((_, index) => (
-                <div
-                  key={`notification-skeleton-${index}`}
-                  className="border-b border-border-default px-4 py-4"
-                >
-                  <Skeleton className="mb-2 h-4 w-36" />
-                  <Skeleton className="mb-2 h-3 w-full" />
-                  <Skeleton className="h-3 w-24" />
-                </div>
-              ))}
-            </div>
-          ) : error ? (
-            <div className="px-4 py-8 text-center">
-              <p className="font-bold text-text-primary">Notifikasi belum tersedia</p>
-              <p className="mt-1 text-sm text-text-muted">{error}</p>
-            </div>
-          ) : visibleLogs.length === 0 ? (
-            <div className="px-4 py-8 text-center">
-              <p className="font-bold text-text-primary">Tidak ada notifikasi baru</p>
-              <p className="mt-1 text-sm text-text-muted">
-                Semua notifikasi sudah ditandai dibaca.
-              </p>
-            </div>
-          ) : (
-            visibleLogs.map((log) => {
-              const description = formatActivityDescription(log);
-
-              return (
-                <div
-                  key={log.id}
-                  className="border-b border-border-default px-4 py-4 last:border-b-0"
-                >
-                  <div className="flex gap-3">
-                    <span className="mt-2 flex h-2 w-2 shrink-0 items-center justify-center">
-                      <span className="size-2 rounded-full bg-text-primary" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="line-clamp-2 text-sm font-extrabold text-text-primary">
-                          {formatActivityAction(log.action)}
-                        </p>
-                        <span className="shrink-0 text-xs text-text-muted">
-                          {formatActivityRelativeTime(log.createdAt)}
-                        </span>
-                      </div>
-                      <p className="mt-1 text-sm text-text-secondary">
-                        {description
-                          ? `${log.user?.name ?? "Sistem"} • ${description}`
-                          : (log.user?.name ?? "Sistem")}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              );
-            })
-          )}
+          <NotificationListBody
+            loading={loading}
+            error={error}
+            logs={logs}
+            visibleLogs={visibleLogs}
+            onRetry={() => void fetchNotifications(true)}
+          />
         </div>
 
         <div className="border-t border-border-default px-4 py-3 text-center">

@@ -4,9 +4,11 @@ import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { PageHeader } from "@/components/shared/page-header";
 import { EmptyState } from "@/components/shared/empty-state";
+import { StatCard } from "@/components/shared/stat-card";
 import { TablePagination } from "@/components/shared/table-pagination";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { statusColorClasses } from "@/lib/status-colors";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -165,73 +167,80 @@ export default function InventoryPage() {
       </PageHeader>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-        <Card className="neo-hover">
-          <CardContent className="p-3 sm:p-4 text-center">
-            <p className="text-[10px] sm:text-xs font-bold text-text-muted uppercase tracking-wider">
-              Total Produk
-            </p>
-            {loading ? (
-              <Skeleton className="h-6 sm:h-8 w-12 mx-auto mt-1" />
-            ) : (
-              <p className="text-lg sm:text-2xl font-black mt-0.5">{totalProducts}</p>
-            )}
-          </CardContent>
-        </Card>
-        <Card className="neo-hover">
-          <CardContent className="p-3 sm:p-4 text-center">
-            <p className="text-[10px] sm:text-xs font-bold text-text-muted uppercase tracking-wider">
-              Nilai Stok
-            </p>
-            {loading ? (
-              <Skeleton className="h-6 sm:h-8 w-24 sm:w-32 mx-auto mt-1" />
-            ) : (
-              <p className="text-base sm:text-2xl font-black text-accent-primary truncate mt-0.5">
-                {formatCurrency(totalValue)}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-        <Card
-          className="neo-hover cursor-pointer"
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <StatCard
+          title="Total Produk"
+          value={loading ? "—" : totalProducts}
+          description="SKU aktif terdaftar"
+          icon={Package}
+          badge="Katalog"
+        />
+        <StatCard
+          title="Nilai Stok"
+          value={loading ? "—" : formatCurrency(totalValue)}
+          description="Valuasi persediaan saat ini"
+          icon={Warehouse}
+          badgeVariant="default"
+          badge="FIFO / Modal"
+        />
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => {
             setShowLowOnly(!showLowOnly);
             setShowExpiringOnly(false);
+            setPage(1);
           }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setShowLowOnly(!showLowOnly);
+              setShowExpiringOnly(false);
+              setPage(1);
+            }
+          }}
+          className={`rounded-xl transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+            showLowOnly ? "ring-2 ring-rose-500/60" : ""
+          }`}
         >
-          <CardContent className="p-3 sm:p-4 text-center">
-            <p className="text-[10px] sm:text-xs font-bold text-text-muted uppercase tracking-wider">
-              Low Stock
-            </p>
-            {loading ? (
-              <Skeleton className="h-6 sm:h-8 w-12 mx-auto mt-1" />
-            ) : (
-              <p className="text-lg sm:text-2xl font-black text-accent-danger flex items-center justify-center gap-1 mt-0.5">
-                <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5" /> {lowStockCount}
-              </p>
-            )}
-          </CardContent>
-        </Card>
-        <Card
-          className="neo-hover cursor-pointer"
+          <StatCard
+            title="Low Stock"
+            value={loading ? "—" : lowStockCount}
+            description={showLowOnly ? "Filter aktif — klik reset" : "Klik untuk filter stok tipis"}
+            icon={AlertTriangle}
+            badgeVariant={lowStockCount > 0 ? "danger" : "success"}
+            badge={lowStockCount > 0 ? "Perlu Restock" : "Aman"}
+          />
+        </div>
+        <div
+          role="button"
+          tabIndex={0}
           onClick={() => {
             setShowExpiringOnly(!showExpiringOnly);
             setShowLowOnly(false);
+            setPage(1);
           }}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setShowExpiringOnly(!showExpiringOnly);
+              setShowLowOnly(false);
+              setPage(1);
+            }
+          }}
+          className={`rounded-xl transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+            showExpiringOnly ? "ring-2 ring-amber-500/60" : ""
+          }`}
         >
-          <CardContent className="p-3 sm:p-4 text-center">
-            <p className="text-[10px] sm:text-xs font-bold text-text-muted uppercase tracking-wider">
-              Mendekati Expired
-            </p>
-            {loading ? (
-              <Skeleton className="h-6 sm:h-8 w-12 mx-auto mt-1" />
-            ) : (
-              <p className="text-lg sm:text-2xl font-black text-amber-600 flex items-center justify-center gap-1 mt-0.5">
-                <Clock className="w-4 h-4 sm:w-5 sm:h-5" /> {expiringCount}
-              </p>
-            )}
-          </CardContent>
-        </Card>
+          <StatCard
+            title="Mendekati Expired"
+            value={loading ? "—" : expiringCount}
+            description={showExpiringOnly ? "Filter aktif — klik reset" : "Batch <= 30 hari kedaluwarsa"}
+            icon={Clock}
+            badgeVariant={expiringCount > 0 ? "warning" : "success"}
+            badge={expiringCount > 0 ? "Pantau FEFO" : "Bersih"}
+          />
+        </div>
       </div>
 
       {/* Search & Filter */}
@@ -254,7 +263,7 @@ export default function InventoryPage() {
               setPage(1);
             }}
           >
-            <SelectTrigger className="h-9 sm:h-10 text-xs">
+            <SelectTrigger aria-label="Filter kategori produk" className="h-9 sm:h-10 text-xs">
               <SelectValue placeholder="Semua Kategori" />
             </SelectTrigger>
             <SelectContent>
@@ -292,6 +301,24 @@ export default function InventoryPage() {
         >
           <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1" /> Mendekati Expired
         </Button>
+
+        {(search.trim() || categoryFilter !== "ALL" || showLowOnly || showExpiringOnly) && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-9 sm:h-10 text-xs text-muted-foreground"
+            onClick={() => {
+              setSearch("");
+              setCategoryFilter("ALL");
+              setShowLowOnly(false);
+              setShowExpiringOnly(false);
+              setPage(1);
+            }}
+          >
+            Reset Filter
+          </Button>
+        )}
       </div>
 
       {/* Inventory Table */}
@@ -404,7 +431,7 @@ export default function InventoryPage() {
                             Exp &lt; 7 Hari ({item.criticalExpiringCount})
                           </Badge>
                         ) : item.warningExpiringCount && item.warningExpiringCount > 0 ? (
-                          <Badge className="bg-amber-100 text-amber-900 border-amber-300 text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-lg">
+                          <Badge className={`${statusColorClasses("warningStrong")} text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-lg`}>
                             Exp &lt; 30 Hari ({item.warningExpiringCount})
                           </Badge>
                         ) : null}

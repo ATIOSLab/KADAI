@@ -38,11 +38,11 @@ export function HppRevenueChart({
       description={description}
       filter={filter}
     >
-      <div className="flex-1 min-h-[300px] w-full">
+      <div className="h-[300px] w-full min-w-0">
           {loading ? (
             <Skeleton className="h-full w-full" />
           ) : (
-            <ResponsiveContainer width="100%" height="100%">
+            <ResponsiveContainer width="100%" height={300} minWidth={0}>
               <BarChart data={data}>
                 <CartesianGrid {...KADAI_CHART_THEME.gridProps} />
                 <XAxis

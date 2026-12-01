@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef } from "react";
+import { useCallback, useEffect, useState, useRef } from "react";
 import { soundEffects } from "@/lib/audio-effects";
 import {
   ChefHat,
@@ -10,14 +10,25 @@ import {
   Flame,
   RefreshCw,
   Volume2,
+  VolumeX,
   UtensilsCrossed,
   Columns,
   LayoutGrid,
   AlertTriangle,
+  Moon,
+  Sun,
+  Maximize2,
+  Minimize2,
+  Inbox,
 } from "lucide-react";
+import { PageHeader } from "@/components/shared/page-header";
+import { StatCard } from "@/components/shared/stat-card";
+import { EmptyState } from "@/components/shared/empty-state";
+import { ErrorState } from "@/components/shared/error-state";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -25,7 +36,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import { toast } from "sonner";
+import { apiFetch, ApiError } from "@/lib/api";
 
 interface KDSItemSnapshot {
   productId: string;
@@ -60,16 +73,52 @@ interface KDSOrder {
   };
 }
 
+interface OutletOption {
+  id: string;
+  name: string;
+  code: string;
+}
+
+const KDS_COCKPIT_STORAGE_KEY = "kadai-kds-dark-cockpit";
+const KDS_SOUND_STORAGE_KEY = "kadai-kds-sound-enabled";
+
 export default function KDSPage() {
   const [orders, setOrders] = useState<KDSOrder[]>([]);
-  const [outlets, setOutlets] = useState<any[]>([]);
+  const [outlets, setOutlets] = useState<OutletOption[]>([]);
   const [selectedOutletId, setSelectedOutletId] = useState<string>("ALL");
+  const [outletsError, setOutletsError] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [activeStation, setActiveStation] = useState<"ALL" | "KITCHEN" | "BAR">("ALL");
-  const [cockpitMode, setCockpitMode] = useState(true);
+  // Default mengikuti tema global KADAI (terang). Dark Cockpit bersifat opsional.
+  const [cockpitMode, setCockpitMode] = useState(false);
+  const [fullscreenMode, setFullscreenMode] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(true);
   const [viewMode, setViewMode] = useState<"kanban" | "grid">("kanban");
   const [currentTime, setCurrentTime] = useState<number>(0);
   const prevOrderCountRef = useRef<number | null>(null);
+  const soundEnabledRef = useRef(true);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    soundEnabledRef.current = soundEnabled;
+  }, [soundEnabled]);
+
+  useEffect(() => {
+    try {
+      const savedCockpit = window.localStorage.getItem(KDS_COCKPIT_STORAGE_KEY);
+      if (savedCockpit === "true") {
+        setCockpitMode(true);
+      }
+      const savedSound = window.localStorage.getItem(KDS_SOUND_STORAGE_KEY);
+      if (savedSound === "false") {
+        setSoundEnabled(false);
+      }
+    } catch {
+      // Ignore storage access errors in restricted environments
+    }
+  }, []);
 
   useEffect(() => {
     setCurrentTime(Date.now());
@@ -78,64 +127,141 @@ export default function KDSPage() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/outlets")
-      .then((r) => r.json())
-      .then((d) => {
-        if (d.data) setOutlets(d.data);
-      })
-      .catch(() => {});
-  }, []);
+    const handleFullscreenChange = () => {
+      if (!document.fullscreenElement) {
+        setFullscreenMode(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && fullscreenMode && !document.fullscreenElement) {
+        setFullscreenMode(false);
+      }
+    };
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [fullscreenMode]);
 
-  const fetchOrders = async (quiet = false) => {
+  const toggleCockpitMode = () => {
+    setCockpitMode((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(KDS_COCKPIT_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const toggleSound = () => {
+    setSoundEnabled((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(KDS_SOUND_STORAGE_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      if (next) {
+        soundEffects.playKitchenChime();
+        toast.info("Suara lonceng dapur aktif");
+      } else {
+        toast.info("Suara lonceng dapur dibisukan");
+      }
+      return next;
+    });
+  };
+
+  const toggleFullscreen = async () => {
+    const next = !fullscreenMode;
+    setFullscreenMode(next);
     try {
-      if (!quiet) setLoading(true);
-      const outletParam = selectedOutletId !== "ALL" ? `&outletId=${selectedOutletId}` : "";
-      const res = await fetch(`/api/kds?station=${activeStation}${outletParam}`);
-      const data = await res.json();
-      if (res.ok) {
-        const newOrders: KDSOrder[] = data.data || [];
-        if (prevOrderCountRef.current !== null && newOrders.length > prevOrderCountRef.current) {
-          soundEffects.playKitchenChime();
-        }
-        prevOrderCountRef.current = newOrders.length;
-        setOrders(newOrders);
+      if (next && containerRef.current && document.fullscreenEnabled && !document.fullscreenElement) {
+        await containerRef.current.requestFullscreen();
+      } else if (!next && document.fullscreenElement) {
+        await document.exitFullscreen();
       }
     } catch {
-      if (!quiet) toast.error("Gagal memperbarui antrean dapur");
-    } finally {
-      if (!quiet) setLoading(false);
+      // Tetap gunakan fallback overlay layar penuh tanpa mengganggu antrean
     }
   };
 
   useEffect(() => {
+    // Daftar cabang hanya untuk filter papan; kegagalannya tidak menyesatkan
+    // jumlah tiket, tetapi TIDAK boleh hilang senyap - ditandai di UI + log.
+    // apiFetch sudah melempar ApiError untuk balasan HTTP gagal (mis. 500 JSON),
+    // jadi dropdown tidak pernah kosong tanpa penjelasan.
+    apiFetch<{ data: OutletOption[] }>("/api/outlets")
+      .then((d) => {
+        if (d.data) setOutlets(d.data);
+        setOutletsError(false);
+      })
+      .catch((err) => {
+        setOutletsError(true);
+        console.warn("[kds] gagal memuat daftar cabang untuk filter", err);
+      });
+  }, []);
+
+  const fetchOrders = useCallback(
+    async (quiet = false) => {
+      try {
+        if (!quiet) setLoading(true);
+        const outletParam = selectedOutletId !== "ALL" ? `&outletId=${selectedOutletId}` : "";
+        const data = await apiFetch<{ data: KDSOrder[] }>(
+          `/api/kds?station=${activeStation}${outletParam}`
+        );
+        const newOrders: KDSOrder[] = data.data || [];
+        if (
+          prevOrderCountRef.current !== null &&
+          newOrders.length > prevOrderCountRef.current &&
+          soundEnabledRef.current
+        ) {
+          soundEffects.playKitchenChime();
+        }
+        prevOrderCountRef.current = newOrders.length;
+        setOrders(newOrders);
+        setError(null);
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.message : "Gagal memperbarui antrean dapur";
+        setError(msg);
+        if (!quiet) toast.error(msg);
+      } finally {
+        if (!quiet) setLoading(false);
+      }
+    },
+    [activeStation, selectedOutletId]
+  );
+
+  useEffect(() => {
+    prevOrderCountRef.current = null;
     fetchOrders();
     const interval = setInterval(() => fetchOrders(true), 6000);
     return () => clearInterval(interval);
-  }, [activeStation, selectedOutletId]);
+  }, [fetchOrders]);
 
   const updateStatus = async (id: string, newStatus: string) => {
+    if (updatingId === id) return;
+    setUpdatingId(id);
     try {
-      const res = await fetch("/api/kds", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id, status: newStatus }),
-      });
+      await apiFetch("/api/kds", { method: "PUT", body: { id, status: newStatus } });
 
-      if (res.ok) {
-        if (newStatus === "READY") {
-          soundEffects.playKitchenChime();
-        }
-        toast.success(`Tiket berhasil diubah ke ${newStatus}`);
-        fetchOrders(true);
-      } else {
-        toast.error("Gagal mengubah status");
+      if (newStatus === "READY" && soundEnabledRef.current) {
+        soundEffects.playKitchenChime();
       }
-    } catch {
-      toast.error("Terjadi kesalahan jaringan");
+      toast.success(`Tiket berhasil diubah ke ${newStatus}`);
+      await fetchOrders(true);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : "Terjadi kesalahan jaringan");
+    } finally {
+      setUpdatingId(null);
     }
   };
 
   const getElapsedTime = (queuedAtStr: string) => {
+    if (!currentTime) return "00:00";
     const diffSec = Math.max(0, Math.floor((currentTime - new Date(queuedAtStr).getTime()) / 1000));
     const mins = Math.floor(diffSec / 60);
     const secs = diffSec % 60;
@@ -143,6 +269,7 @@ export default function KDSPage() {
   };
 
   const getElapsedMinutes = (queuedAtStr: string) => {
+    if (!currentTime) return 0;
     return Math.floor((currentTime - new Date(queuedAtStr).getTime()) / 60000);
   };
 
@@ -156,64 +283,60 @@ export default function KDSPage() {
     const isLate = elapsedMins >= 15;
     const isWarning = elapsedMins >= 10 && elapsedMins < 15;
 
-    const timerBg = isLate
-      ? "bg-rose-500/20 text-rose-300 border-rose-500/40 animate-pulse"
+    const timerClasses = isLate
+      ? "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:border-rose-500/40 animate-pulse"
       : isWarning
-      ? "bg-amber-500/20 text-amber-300 border-amber-500/40"
-      : cockpitMode
-      ? "bg-slate-800/80 text-slate-300 border-slate-700/60"
-      : "bg-slate-100 text-slate-700 border-slate-200";
+        ? "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-500/40"
+        : "bg-muted text-muted-foreground border-border";
 
     const stationBadge =
       ord.station === "BAR" ? (
-        <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-sky-500/20 text-sky-300 border border-sky-500/30">
+        <Badge
+          variant="outline"
+          className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/60 dark:text-sky-300 dark:border-sky-500/40"
+        >
           BAR
-        </span>
+        </Badge>
       ) : (
-        <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-orange-500/20 text-[#FB923C] border border-orange-500/30">
+        <Badge
+          variant="ember"
+          className="px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider"
+        >
           DAPUR
-        </span>
+        </Badge>
       );
 
     return (
       <Card
         key={ord.id}
-        className={`flex flex-col justify-between overflow-hidden transition-all border rounded-2xl ${
-          cockpitMode
-            ? "bg-slate-900/90 border-white/10 hover:border-white/20 text-slate-100 shadow-xl"
-            : "bg-white border-slate-200 shadow-sm"
-        }`}
+        className={cn(
+          "flex flex-col justify-between overflow-hidden rounded-2xl border border-border bg-card text-card-foreground transition-all hover:shadow-md",
+          isLate && "border-rose-300 dark:border-rose-500/50"
+        )}
       >
-        <div
-          className={`p-3.5 border-b ${
-            cockpitMode
-              ? "border-white/5 bg-white/[0.02]"
-              : "border-slate-100 bg-slate-50/70"
-          }`}
-        >
+        <div className="p-3.5 border-b border-border bg-muted/40">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               {stationBadge}
-              <h3 className="text-lg font-black tracking-tight truncate">
+              <h3 className="text-base font-bold tracking-tight text-foreground truncate">
                 {ord.tableNo || "Takeaway"}
               </h3>
             </div>
 
             <div
-              className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border flex items-center gap-1 shrink-0 ${timerBg}`}
+              className={cn(
+                "px-2 py-0.5 rounded-full text-[11px] font-mono font-bold border flex items-center gap-1 shrink-0 tabular-nums",
+                timerClasses
+              )}
             >
               <Clock className="size-3" />
               <span>{getElapsedTime(ord.queuedAt)}</span>
             </div>
           </div>
 
-          <div className="flex items-center justify-between text-[11px] text-slate-400 mt-2 font-mono">
+          <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground mt-2 font-mono">
             <span className="truncate">#{ord.sale.invoiceNumber}</span>
-            <span
-              className={`font-sans font-semibold truncate ${
-                cockpitMode ? "text-slate-300" : "text-slate-700"
-              }`}
-            >
+            <span className="font-sans font-semibold text-foreground truncate">
               {ord.sale.customerName || "Pelanggan"}
             </span>
           </div>
@@ -223,41 +346,31 @@ export default function KDSPage() {
           {ord.itemsJson.map((item, idx) => (
             <div
               key={idx}
-              className={`p-2 rounded-xl flex items-start justify-between gap-2 border ${
-                cockpitMode
-                  ? "bg-white/[0.03] border-white/5 text-slate-100"
-                  : "bg-slate-50/80 border-slate-200/80 text-slate-900"
-              }`}
+              className="p-2.5 rounded-xl flex items-start justify-between gap-2 border border-border bg-muted/40 text-foreground"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-black text-[#EA580C] shrink-0">
+                  <span className="text-sm font-black text-primary tabular-nums shrink-0">
                     {item.quantity}x
                   </span>
-                  <span className="text-xs font-bold leading-tight truncate">
+                  <span className="text-xs font-semibold leading-tight text-foreground truncate">
                     {item.name}
                   </span>
                 </div>
                 {item.notes && (
-                  <p className="text-[10px] text-rose-400 font-semibold mt-0.5 bg-rose-500/10 px-1.5 py-0.5 rounded inline-block">
-                    ⚠️ {item.notes}
+                  <p className="text-[11px] text-rose-700 dark:text-rose-300 font-semibold mt-1 bg-rose-50 dark:bg-rose-950/50 border border-rose-200/80 dark:border-rose-500/30 px-2 py-0.5 rounded-md inline-block">
+                    Catatan item: {item.notes}
                   </p>
                 )}
               </div>
-              <span className="text-[10px] font-mono text-slate-400 shrink-0">
+              <span className="text-[10px] font-mono text-muted-foreground shrink-0">
                 {item.unit}
               </span>
             </div>
           ))}
 
           {ord.notes && (
-            <div
-              className={`text-[11px] p-2 rounded-xl border ${
-                cockpitMode
-                  ? "bg-white/[0.02] border-white/5 text-slate-300"
-                  : "bg-slate-50 border-slate-200 text-slate-600"
-              }`}
-            >
+            <div className="text-xs p-2.5 rounded-xl border border-border bg-muted/30 text-muted-foreground">
               <strong className="text-primary font-bold">Catatan:</strong> {ord.notes}
             </div>
           )}
@@ -267,32 +380,32 @@ export default function KDSPage() {
           {ord.status === "QUEUED" && (
             <Button
               onClick={() => updateStatus(ord.id, "COOKING")}
-              className="w-full font-bold text-xs h-10 rounded-xl bg-primary text-white hover:bg-primary/90 shadow-sm transition-all active:scale-[0.98]"
+              disabled={updatingId === ord.id}
+              className="w-full font-bold text-xs h-10 rounded-xl"
             >
-              <Flame className="size-3.5 mr-1.5" /> Mulai Masak / Siapkan
+              <Flame className="size-3.5" /> Mulai Masak / Siapkan
             </Button>
           )}
 
           {ord.status === "COOKING" && (
             <Button
+              variant="success"
               onClick={() => updateStatus(ord.id, "READY")}
-              className="w-full font-bold text-xs h-10 rounded-xl bg-emerald-600 text-white hover:bg-emerald-700 shadow-sm transition-all active:scale-[0.98]"
+              disabled={updatingId === ord.id}
+              className="w-full font-bold text-xs h-10 rounded-xl"
             >
-              <CheckCircle2 className="size-3.5 mr-1.5" /> Siap Saji (Ready)
+              <CheckCircle2 className="size-3.5" /> Siap Saji (Ready)
             </Button>
           )}
 
           {ord.status === "READY" && (
             <Button
               onClick={() => updateStatus(ord.id, "SERVED")}
+              disabled={updatingId === ord.id}
               variant="outline"
-              className={`w-full font-bold text-xs h-10 rounded-xl transition-all active:scale-[0.98] ${
-                cockpitMode
-                  ? "border-emerald-500/40 text-emerald-400 hover:bg-emerald-500/10"
-                  : "border-emerald-500 text-emerald-700 hover:bg-emerald-50"
-              }`}
+              className="w-full font-bold text-xs h-10 rounded-xl border-emerald-500/50 text-emerald-700 hover:bg-emerald-50 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
             >
-              <UtensilsCrossed className="size-3.5 mr-1.5" /> Selesai Diantar ke Meja
+              <UtensilsCrossed className="size-3.5" /> Selesai Diantar ke Meja
             </Button>
           )}
         </div>
@@ -302,37 +415,38 @@ export default function KDSPage() {
 
   return (
     <div
-      className={`min-h-[calc(100vh-6rem)] p-4 sm:p-6 rounded-3xl transition-colors space-y-6 ${
-        cockpitMode ? "bg-slate-950 text-slate-100" : "bg-slate-50 text-slate-900"
-      }`}
+      ref={containerRef}
+      data-kds-mode={cockpitMode ? "cockpit" : "global"}
+      data-kds-fullscreen={fullscreenMode ? "true" : "false"}
+      className={cn(
+        "space-y-6 transition-colors",
+        cockpitMode &&
+          !fullscreenMode &&
+          "dark rounded-2xl border border-border bg-background text-foreground p-4 sm:p-6 shadow-lg",
+        fullscreenMode &&
+          "fixed inset-0 z-50 overflow-y-auto bg-background text-foreground p-4 sm:p-6",
+        fullscreenMode && cockpitMode && "dark"
+      )}
     >
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-2 border-b border-white/5">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="size-9 rounded-xl bg-[#EA580C]/20 border border-[#EA580C]/30 flex items-center justify-center text-[#FB923C]">
-              <ChefHat className="size-5" />
-            </span>
-            <h1 className="text-2xl font-black tracking-tight">Kitchen Display System (KDS)</h1>
-          </div>
-          <p className="text-xs text-slate-400 mt-1">
-            Layar alur masak dapur & bar real-time berstandar enterprise pipeline.
-          </p>
-        </div>
-
+      <PageHeader
+        eyebrow="Operasional & Transaksi"
+        title="Kitchen Display System (KDS)"
+        description="Layar alur masak dapur & bar real-time berstandar enterprise pipeline."
+        icon={ChefHat}
+        dark={cockpitMode}
+        className="mb-0"
+      >
         <div className="flex flex-wrap items-center gap-2">
           {outlets.length > 0 && (
             <div className="w-40 sm:w-44">
               <Select value={selectedOutletId} onValueChange={setSelectedOutletId}>
                 <SelectTrigger
-                  className={`h-9 text-xs font-bold rounded-xl ${
-                    cockpitMode
-                      ? "bg-white/[0.04] border-white/10 text-white"
-                      : "bg-white border-slate-200"
-                  }`}
+                  aria-label="Filter cabang KDS"
+                  className="h-9 text-xs font-semibold rounded-lg bg-card text-foreground border-border"
                 >
                   <SelectValue placeholder="Pilih Cabang" />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className={cn(cockpitMode && "dark")}>
                   <SelectItem value="ALL">Semua Cabang</SelectItem>
                   {outlets.map((o) => (
                     <SelectItem key={o.id} value={o.id}>
@@ -344,68 +458,79 @@ export default function KDSPage() {
             </div>
           )}
 
+          {outletsError && (
+            <span className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+              Filter cabang tidak tersedia
+            </span>
+          )}
+
           <div
-            className={`flex p-1 rounded-xl border ${
-              cockpitMode ? "bg-white/[0.04] border-white/10" : "bg-white border-slate-200"
-            }`}
+            role="group"
+            aria-label="Filter stasiun dapur"
+            className="inline-flex p-1 rounded-lg border border-border bg-card"
           >
-            <button
-              onClick={() => setActiveStation("ALL")}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all ${
-                activeStation === "ALL"
-                  ? "bg-[#EA580C] text-white shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              Semua
-            </button>
-            <button
-              onClick={() => setActiveStation("KITCHEN")}
-              className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                activeStation === "KITCHEN"
-                  ? "bg-[#EA580C] text-white shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <Flame className="size-3" /> Dapur
-            </button>
-            <button
-              onClick={() => setActiveStation("BAR")}
-              className={`px-3 py-1 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all ${
-                activeStation === "BAR"
-                  ? "bg-[#EA580C] text-white shadow-sm"
-                  : "text-slate-400 hover:text-white"
-              }`}
-            >
-              <Coffee className="size-3" /> Bar
-            </button>
+            {(
+              [
+                { id: "ALL", label: "Semua", icon: null },
+                { id: "KITCHEN", label: "Dapur", icon: Flame },
+                { id: "BAR", label: "Bar", icon: Coffee },
+              ] as const
+            ).map((st) => {
+              const Icon = st.icon;
+              const active = activeStation === st.id;
+              return (
+                <button
+                  key={st.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setActiveStation(st.id)}
+                  className={cn(
+                    "min-h-8 px-3 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                    active
+                      ? "bg-primary text-primary-foreground shadow-2xs"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/70"
+                  )}
+                >
+                  {Icon && <Icon className="size-3.5" />}
+                  <span>{st.label}</span>
+                </button>
+              );
+            })}
           </div>
 
           <div
-            className={`flex p-1 rounded-xl border ${
-              cockpitMode ? "bg-white/[0.04] border-white/10" : "bg-white border-slate-200"
-            }`}
+            role="group"
+            aria-label="Mode tampilan antrean"
+            className="inline-flex p-1 rounded-lg border border-border bg-card"
           >
             <button
-              onClick={() => setViewMode("kanban")}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition-all ${
-                viewMode === "kanban"
-                  ? "bg-slate-800 text-white shadow-xs"
-                  : "text-slate-400 hover:text-white"
-              }`}
+              type="button"
+              aria-pressed={viewMode === "kanban"}
+              aria-label="Tampilan Kanban Pipeline"
               title="Tampilan Kanban Pipeline"
+              onClick={() => setViewMode("kanban")}
+              className={cn(
+                "min-h-8 px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
+                viewMode === "kanban"
+                  ? "bg-muted text-foreground font-bold shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
             >
               <Columns className="size-3.5" />
               <span className="hidden sm:inline">Kanban</span>
             </button>
             <button
+              type="button"
+              aria-pressed={viewMode === "grid"}
+              aria-label="Tampilan Grid"
+              title="Tampilan Grid"
               onClick={() => setViewMode("grid")}
-              className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition-all ${
+              className={cn(
+                "min-h-8 px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50",
                 viewMode === "grid"
-                  ? "bg-slate-800 text-white shadow-xs"
-                  : "text-slate-400 hover:text-white"
-              }`}
-              title="Tampilan Grid Standard"
+                  ? "bg-muted text-foreground font-bold shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
             >
               <LayoutGrid className="size-3.5" />
               <span className="hidden sm:inline">Grid</span>
@@ -413,191 +538,153 @@ export default function KDSPage() {
           </div>
 
           <Button
+            type="button"
             size="sm"
-            variant="outline"
-            onClick={() => setCockpitMode(!cockpitMode)}
-            className={`h-9 px-3 rounded-xl text-xs font-bold ${
-              cockpitMode
-                ? "bg-white/[0.04] border-white/10 text-white hover:bg-white/10"
-                : "border-slate-300"
-            }`}
+            variant={cockpitMode ? "default" : "outline"}
+            onClick={toggleCockpitMode}
+            aria-pressed={cockpitMode}
+            className="h-9 px-3 rounded-lg text-xs font-semibold"
+            title="Mode kontras gelap khusus layar monitor dapur"
           >
-            {cockpitMode ? "🌙 Dark Cockpit" : "☀️ Mode Terang"}
+            {cockpitMode ? (
+              <>
+                <Sun className="size-3.5" /> Mode Standar
+              </>
+            ) : (
+              <>
+                <Moon className="size-3.5" /> Dark Cockpit
+              </>
+            )}
           </Button>
 
           <Button
+            type="button"
             size="icon"
             variant="outline"
-            onClick={() => {
-              soundEffects.playKitchenChime();
-              toast.info("Lonceng dapur berbunyi");
-            }}
-            className={`size-9 rounded-xl ${
-              cockpitMode
-                ? "bg-white/[0.04] border-white/10 text-amber-400 hover:bg-white/10"
-                : "text-amber-600 border-slate-300"
-            }`}
-            title="Tes Suara Lonceng Dapur"
+            onClick={toggleSound}
+            aria-label={soundEnabled ? "Bisukan lonceng dapur" : "Aktifkan lonceng dapur"}
+            title={soundEnabled ? "Lonceng dapur aktif (klik untuk bisukan)" : "Lonceng dapur dibisukan"}
+            className={cn(
+              "size-9 rounded-lg",
+              soundEnabled ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"
+            )}
           >
-            <Volume2 className="size-4" />
+            {soundEnabled ? <Volume2 className="size-4" /> : <VolumeX className="size-4" />}
           </Button>
 
           <Button
+            type="button"
             size="icon"
             variant="outline"
             onClick={() => fetchOrders()}
-            className={`size-9 rounded-xl ${
-              cockpitMode
-                ? "bg-white/[0.04] border-white/10 text-slate-300 hover:bg-white/10"
-                : "border-slate-300"
-            }`}
-            title="Refresh Antrean"
+            aria-label="Muat ulang antrean dapur"
+            title="Muat ulang antrean"
+            className="size-9 rounded-lg"
           >
-            <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} />
+            <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+          </Button>
+
+          <Button
+            type="button"
+            size="icon"
+            variant="outline"
+            onClick={() => void toggleFullscreen()}
+            aria-label={fullscreenMode ? "Keluar layar penuh KDS" : "Mode layar penuh KDS"}
+            title={fullscreenMode ? "Keluar layar penuh (Esc)" : "Layar penuh dapur"}
+            className="size-9 rounded-lg"
+          >
+            {fullscreenMode ? <Minimize2 className="size-4" /> : <Maximize2 className="size-4" />}
           </Button>
         </div>
-      </div>
+      </PageHeader>
 
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div
-          className={`p-3.5 rounded-2xl border transition-all ${
-            cockpitMode
-              ? "bg-slate-900/80 border-white/5 text-slate-100 shadow-md"
-              : "bg-white border-slate-200 text-slate-900 shadow-xs"
-          }`}
-        >
-          <div className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
-            Antrean Masuk
-          </div>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black tabular-nums">{queuedOrders.length}</span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-300">
-              Menunggu
-            </span>
-          </div>
-        </div>
-
-        <div
-          className={`p-3.5 rounded-2xl border transition-all ${
-            cockpitMode
-              ? "bg-slate-900/80 border-white/5 text-slate-100 shadow-md"
-              : "bg-white border-slate-200 text-slate-900 shadow-xs"
-          }`}
-        >
-          <div className="text-[11px] font-bold text-[#FB923C] uppercase tracking-wider flex items-center gap-1.5">
-            <Flame className="size-3 text-[#EA580C]" /> Sedang Dimasak
-          </div>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black tabular-nums text-[#FB923C]">
-              {cookingOrders.length}
-            </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-orange-500/20 text-[#FB923C]">
-              Proses Dapur
-            </span>
-          </div>
-        </div>
-
-        <div
-          className={`p-3.5 rounded-2xl border transition-all ${
-            cockpitMode
-              ? "bg-slate-900/80 border-white/5 text-slate-100 shadow-md"
-              : "bg-white border-slate-200 text-slate-900 shadow-xs"
-          }`}
-        >
-          <div className="text-[11px] font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-1.5">
-            <CheckCircle2 className="size-3 text-emerald-400" /> Siap Saji
-          </div>
-          <div className="flex items-baseline justify-between mt-1">
-            <span className="text-2xl font-black tabular-nums text-emerald-400">
-              {readyOrders.length}
-            </span>
-            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">
-              Siap Antar
-            </span>
-          </div>
-        </div>
-
-        <div
-          className={`p-3.5 rounded-2xl border transition-all ${
-            cockpitMode
-              ? "bg-slate-900/80 border-white/5 text-slate-100 shadow-md"
-              : "bg-white border-slate-200 text-slate-900 shadow-xs"
-          }`}
-        >
-          <div className="text-[11px] font-bold text-rose-400 uppercase tracking-wider flex items-center gap-1.5">
-            <AlertTriangle className="size-3 text-rose-400" /> Terlambat (&gt;15m)
-          </div>
-          <div className="flex items-baseline justify-between mt-1">
-            <span
-              className={`text-2xl font-black tabular-nums ${
-                lateOrders.length > 0 ? "text-rose-400 animate-pulse" : ""
-              }`}
-            >
-              {lateOrders.length}
-            </span>
-            <span
-              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                lateOrders.length > 0
-                  ? "bg-rose-500/20 text-rose-300"
-                  : "bg-slate-500/10 text-slate-400"
-              }`}
-            >
-              {lateOrders.length > 0 ? "Prioritas!" : "Aman"}
-            </span>
-          </div>
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <StatCard
+          title="Antrean Masuk"
+          value={loading ? "—" : queuedOrders.length}
+          description="Menunggu mulai masak"
+          icon={Inbox}
+          badge="Menunggu"
+          badgeVariant="neutral"
+          dark={cockpitMode}
+        />
+        <StatCard
+          title="Sedang Dimasak"
+          value={loading ? "—" : cookingOrders.length}
+          description="Aktif di stasiun dapur/bar"
+          icon={Flame}
+          badge="Proses Dapur"
+          badgeVariant="default"
+          dark={cockpitMode}
+        />
+        <StatCard
+          title="Siap Saji"
+          value={loading ? "—" : readyOrders.length}
+          description="Menunggu pengantaran ke meja"
+          icon={CheckCircle2}
+          badge="Siap Antar"
+          badgeVariant="success"
+          dark={cockpitMode}
+        />
+        <StatCard
+          title="Terlambat (>15m)"
+          value={loading ? "—" : lateOrders.length}
+          description={lateOrders.length > 0 ? "Perlu prioritas segera" : "Seluruh antrean tepat waktu"}
+          icon={AlertTriangle}
+          badge={lateOrders.length > 0 ? "Prioritas!" : "Aman"}
+          badgeVariant={lateOrders.length > 0 ? "danger" : "success"}
+          dark={cockpitMode}
+        />
       </div>
 
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
           {[1, 2, 3].map((i) => (
-            <div
-              key={i}
-              className={`h-96 rounded-3xl border animate-pulse ${
-                cockpitMode ? "border-white/5 bg-white/[0.02]" : "border-slate-200 bg-white"
-              }`}
-            />
+            <Card key={i} className="p-4 space-y-3 rounded-2xl">
+              <div className="flex items-center justify-between pb-2 border-b border-border">
+                <Skeleton className="h-4 w-32" />
+                <Skeleton className="h-5 w-8 rounded-md" />
+              </div>
+              <Skeleton className="h-32 w-full rounded-xl" />
+              <Skeleton className="h-28 w-full rounded-xl" />
+            </Card>
           ))}
         </div>
+      ) : error && orders.length === 0 ? (
+        <ErrorState
+          title="Gagal Memuat Antrean Dapur"
+          message={error}
+          onRetry={() => fetchOrders()}
+          retryLabel="Muat Ulang"
+        />
       ) : orders.length === 0 ? (
-        <Card
-          className={`border p-16 text-center rounded-3xl ${
-            cockpitMode
-              ? "bg-slate-900/80 border-white/10 text-slate-100 shadow-xl"
-              : "bg-white border-slate-200 shadow-xs"
-          }`}
-        >
-          <CheckCircle2 className="size-16 mx-auto text-emerald-500 mb-4 animate-bounce" />
-          <h3 className="text-xl font-bold">Semua Antrean Dapur Selesai</h3>
-          <p className="text-sm text-slate-400 mt-1 max-w-md mx-auto">
-            Tidak ada pesanan aktif saat ini. Pesanan baru dari kasir POS akan muncul otomatis di sini disertai denting lonceng dapur.
-          </p>
+        <Card className="rounded-2xl border border-border bg-card">
+          <EmptyState
+            icon={CheckCircle2}
+            title="Semua Antrean Dapur Selesai"
+            description="Tidak ada pesanan aktif saat ini. Pesanan baru dari kasir POS akan muncul otomatis di sini disertai denting lonceng dapur."
+          />
         </Card>
       ) : viewMode === "kanban" ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
-          <div
-            className={`rounded-3xl p-4 border space-y-3.5 transition-all ${
-              cockpitMode
-                ? "bg-white/[0.02] border-white/5"
-                : "bg-slate-100/70 border-slate-200/80"
-            }`}
-          >
-            <div className="flex items-center justify-between pb-2 border-b border-white/5 px-1">
+          {/* Column 1: Queued */}
+          <div className="rounded-2xl p-4 border border-border bg-muted/40 space-y-3.5">
+            <div className="flex items-center justify-between pb-2.5 border-b border-border px-1">
               <div className="flex items-center gap-2">
-                <span className="size-2 rounded-full bg-slate-400" />
-                <h4 className="text-xs font-black uppercase tracking-wider text-slate-300">
+                <span className="size-2 rounded-full bg-muted-foreground" />
+                <h2 className="text-xs font-bold uppercase tracking-wider text-foreground">
                   1. Antrean Baru
-                </h4>
+                </h2>
               </div>
-              <Badge variant="outline" className="text-[11px] font-mono font-bold">
+              <Badge variant="outline" className="text-[11px] font-mono font-bold tabular-nums">
                 {queuedOrders.length}
               </Badge>
             </div>
 
-            <div className="space-y-3 min-h-[300px]">
+            <div className="space-y-3 min-h-[260px]">
               {queuedOrders.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500 rounded-2xl border border-dashed border-white/5">
-                  Kosong
+                <div className="p-8 text-center text-xs font-medium text-muted-foreground rounded-xl border border-dashed border-border">
+                  Tidak ada antrean baru
                 </div>
               ) : (
                 queuedOrders.map(renderOrderCard)
@@ -605,31 +692,23 @@ export default function KDSPage() {
             </div>
           </div>
 
-          <div
-            className={`rounded-3xl p-4 border space-y-3.5 transition-all ${
-              cockpitMode
-                ? "bg-white/[0.02] border-white/5"
-                : "bg-slate-100/70 border-slate-200/80"
-            }`}
-          >
-            <div className="flex items-center justify-between pb-2 border-b border-white/5 px-1">
+          {/* Column 2: Cooking */}
+          <div className="rounded-2xl p-4 border border-border bg-muted/40 space-y-3.5">
+            <div className="flex items-center justify-between pb-2.5 border-b border-border px-1">
               <div className="flex items-center gap-2">
-                <span className="size-2 rounded-full bg-[#EA580C] animate-pulse" />
-                <h4 className="text-xs font-black uppercase tracking-wider text-[#FB923C]">
+                <span className="size-2 rounded-full bg-primary animate-pulse" />
+                <h2 className="text-xs font-bold uppercase tracking-wider text-primary">
                   2. Sedang Dimasak
-                </h4>
+                </h2>
               </div>
-              <Badge
-                variant="outline"
-                className="text-[11px] font-mono font-bold border-orange-500/30 text-[#FB923C]"
-              >
+              <Badge variant="ember" className="text-[11px] font-mono font-bold tabular-nums">
                 {cookingOrders.length}
               </Badge>
             </div>
 
-            <div className="space-y-3 min-h-[300px]">
+            <div className="space-y-3 min-h-[260px]">
               {cookingOrders.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500 rounded-2xl border border-dashed border-white/5">
+                <div className="p-8 text-center text-xs font-medium text-muted-foreground rounded-xl border border-dashed border-border">
                   Tidak ada yang sedang dimasak
                 </div>
               ) : (
@@ -638,31 +717,23 @@ export default function KDSPage() {
             </div>
           </div>
 
-          <div
-            className={`rounded-3xl p-4 border space-y-3.5 transition-all ${
-              cockpitMode
-                ? "bg-white/[0.02] border-white/5"
-                : "bg-slate-100/70 border-slate-200/80"
-            }`}
-          >
-            <div className="flex items-center justify-between pb-2 border-b border-white/5 px-1">
+          {/* Column 3: Ready */}
+          <div className="rounded-2xl p-4 border border-border bg-muted/40 space-y-3.5">
+            <div className="flex items-center justify-between pb-2.5 border-b border-border px-1">
               <div className="flex items-center gap-2">
-                <span className="size-2 rounded-full bg-emerald-400" />
-                <h4 className="text-xs font-black uppercase tracking-wider text-emerald-400">
+                <span className="size-2 rounded-full bg-emerald-500" />
+                <h2 className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                   3. Siap Saji (Ready)
-                </h4>
+                </h2>
               </div>
-              <Badge
-                variant="outline"
-                className="text-[11px] font-mono font-bold border-emerald-500/30 text-emerald-300"
-              >
+              <Badge variant="success" className="text-[11px] font-mono font-bold tabular-nums">
                 {readyOrders.length}
               </Badge>
             </div>
 
-            <div className="space-y-3 min-h-[300px]">
+            <div className="space-y-3 min-h-[260px]">
               {readyOrders.length === 0 ? (
-                <div className="p-8 text-center text-xs text-slate-500 rounded-2xl border border-dashed border-white/5">
+                <div className="p-8 text-center text-xs font-medium text-muted-foreground rounded-xl border border-dashed border-border">
                   Belum ada pesanan siap saji
                 </div>
               ) : (

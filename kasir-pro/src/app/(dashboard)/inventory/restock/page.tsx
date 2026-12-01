@@ -82,9 +82,11 @@ export default function RestockPage() {
   // Cabang penerima stok. Stok restock tanpa cabang tidak bisa dijual dan tidak
   // muncul di laporan per cabang, jadi cabang dipilih eksplisit di sini.
   const [outlets, setOutlets] = useState<
-    { id: string; name: string; code: string; isMain?: boolean }[]
+    { id: string; name: string; code: string; isMain?: boolean; isActive?: boolean }[]
   >([]);
   const [selectedOutletId, setSelectedOutletId] = useState("");
+  const [suppliers, setSuppliers] = useState<{ id: string; name: string }[]>([]);
+  const [selectedSupplierId, setSelectedSupplierId] = useState("");
   const [costPrice, setCostPrice] = useState("");
   const [sellingPrice, setSellingPrice] = useState("");
   const [markupPercent, setMarkupPercent] = useState(
@@ -97,20 +99,25 @@ export default function RestockPage() {
   useEffect(() => {
     async function loadProducts() {
       try {
-        const [res, outletsRes] = await Promise.all([
+        const [res, outletsRes, suppliersRes] = await Promise.all([
           apiFetch<{ data: ProductWithStock[] }>("/api/products?limit=100"),
           fetch("/api/outlets"),
+          apiFetch<{ data: { id: string; name: string }[] }>("/api/suppliers").catch(() => ({
+            data: [],
+          })),
         ]);
         setProducts(res.data);
+        setSuppliers(suppliersRes.data || []);
 
         if (outletsRes.ok) {
           const payload = await outletsRes.json();
-          const list = (payload.data || []) as {
+          const list = ((payload.data || []) as {
             id: string;
             name: string;
             code: string;
             isMain?: boolean;
-          }[];
+            isActive?: boolean;
+          }[]).filter((o) => o.isActive !== false);
           setOutlets(list);
           if (list.length > 0) {
             const main = list.find((o) => o.isMain) || list[0];
@@ -267,6 +274,7 @@ export default function RestockPage() {
         body: {
           productId: selectedProductId,
           outletId: selectedOutletId || undefined,
+          supplierId: selectedSupplierId || null,
           quantity,
           costPrice: parsedCost,
           sellingPrice: parsedSelling,
@@ -300,6 +308,7 @@ export default function RestockPage() {
   return (
     <div className="max-w-2xl mx-auto space-y-6 animate-slide-up">
       <PageHeader
+        eyebrow="Katalog & Rantai Pasok"
         title="Restock / Batch Baru"
         description="Tambah stok dengan batch baru (FIFO)"
         icon={Warehouse}
@@ -333,6 +342,28 @@ export default function RestockPage() {
                   Stok hanya bisa dijual di cabang yang dipilih. Pindahkan antar
                   cabang lewat menu Transfer Stok.
                 </p>
+              </div>
+            )}
+
+            {/* Supplier Select (Optional) */}
+            {suppliers.length > 0 && (
+              <div className="space-y-2">
+                <Label>Pemasok / Supplier (Opsional)</Label>
+                <SearchableSelect
+                  value={selectedSupplierId || "NONE"}
+                  onValueChange={(val) => setSelectedSupplierId(val === "NONE" ? "" : val)}
+                  placeholder="Pilih pemasok (opsional)"
+                  searchPlaceholder="Cari nama pemasok..."
+                  emptyMessage="Pemasok tidak ditemukan."
+                  options={[
+                    { value: "NONE", label: "Tanpa Pemasok", searchText: "tanpa pemasok kosong" },
+                    ...suppliers.map((sup) => ({
+                      value: sup.id,
+                      label: sup.name,
+                      searchText: sup.name,
+                    })),
+                  ]}
+                />
               </div>
             )}
 
@@ -479,12 +510,12 @@ export default function RestockPage() {
             {/* Dates */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="space-y-2">
-                <Label>Tanggal Pembelian</Label>
-                <Input name="purchaseDate" type="date" />
+                <Label htmlFor="restock-purchase-date">Tanggal Pembelian</Label>
+                <Input id="restock-purchase-date" name="purchaseDate" type="date" />
               </div>
               <div className="space-y-2">
-                <Label>Tanggal Kedaluwarsa</Label>
-                <Input name="expiryDate" type="date" />
+                <Label htmlFor="restock-expiry-date">Tanggal Kedaluwarsa</Label>
+                <Input id="restock-expiry-date" name="expiryDate" type="date" />
               </div>
             </div>
 

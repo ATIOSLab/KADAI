@@ -24,6 +24,7 @@ export interface ThermalReceiptProps {
   discountAmount?: number;
   serviceCharge?: number;
   taxAmount?: number;
+  taxLabel?: string | null;
   roundingAmount?: number;
   totalAmount: number;
   paymentType: string;
@@ -54,6 +55,7 @@ export function ThermalReceipt({
   discountAmount = 0,
   serviceCharge = 0,
   taxAmount = 0,
+  taxLabel,
   roundingAmount = 0,
   totalAmount,
   paymentType,
@@ -187,7 +189,7 @@ export function ThermalReceipt({
         )}
         {taxAmount > 0 && (
           <div className="flex justify-between items-center">
-            <span className="text-black/80">PB1 / Pajak Resto</span>
+            <span className="text-black/80">{taxLabel || "Pajak"}</span>
             <span className="font-semibold tabular-nums">{formatCurrency(taxAmount)}</span>
           </div>
         )}
@@ -269,7 +271,7 @@ export function ThermalReceipt({
         </div>
       )}
 
-      <div id="thermal-receipt-print-area" className="hidden">
+      <div id="thermal-receipt-print-area" className="hidden print:block">
         {renderContent()}
       </div>
     </>

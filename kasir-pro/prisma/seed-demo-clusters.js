@@ -246,6 +246,25 @@ function buildClusters() {
       { name: "Bambang (Staf Checker Muat Barang)", email: "gudang.grosir@kadai.com", role: UserRole.INVENTORY, pin: null },
       { name: "Suryani (Akuntan Piutang Toko)", email: "akuntan.grosir@kadai.com", role: UserRole.ACCOUNTANT, pin: null },
     ]
+  },
+  {
+    name: "KADAI Clean & Fresh Laundry",
+    vertical: "LAUNDRY",
+    outlets: [
+      { name: "KADAI Clean & Fresh Pusat", code: "LDR-001", address: "Jl. Kemang Raya No. 18, Jakarta Selatan", phone: "021-7190088", isMain: true },
+    ],
+    categories: ["Laundry Kiloan", "Laundry Satuan", "Dry Clean & Karpet"],
+    products: [
+      { name: "Cuci Komplit Kiloan (Reguler 2 Hari)", sku: "LDR-KLO-01", barcode: "899800100001", category: "Laundry Kiloan", price: 8000, cost: 2500, stock: 500, unit: "kg", type: ProductType.FINISHED_GOOD, station: StationType.GENERAL },
+      { name: "Cuci Komplit Express 6 Jam", sku: "LDR-KLO-02", barcode: "899800100002", category: "Laundry Kiloan", price: 15000, cost: 4000, stock: 500, unit: "kg", type: ProductType.FINISHED_GOOD, station: StationType.GENERAL },
+      { name: "Cuci Bedcover King Size", sku: "LDR-STN-01", barcode: "899800100003", category: "Laundry Satuan", price: 35000, cost: 9000, stock: 200, unit: "pcs", type: ProductType.FINISHED_GOOD, station: StationType.GENERAL },
+      { name: "Dry Clean Jas / Blazer", sku: "LDR-DC-01", barcode: "899800100004", category: "Dry Clean & Karpet", price: 45000, cost: 12000, stock: 200, unit: "pcs", type: ProductType.FINISHED_GOOD, station: StationType.GENERAL },
+    ],
+    users: [
+      { name: "Rina Lestari (Owner Laundry)", email: "owner.laundry@kadai.asia", role: UserRole.ADMIN, pin: demoPin("owner.laundry@kadai.asia") },
+      { name: "Dina Kartika (Kasir Penerimaan)", email: "kasir.laundry@kadai.asia", role: UserRole.CASHIER, pin: null },
+      { name: "Eko Prasetyo (Operator Mesin)", email: "operator.laundry@kadai.asia", role: UserRole.MANAGER, pin: demoPin("operator.laundry@kadai.asia") },
+    ]
   }
 ];
 }
@@ -408,7 +427,7 @@ async function seedDemoClusters() {
             storeId: tenantId,
           },
         });
-        console.log(`  [User ${u.role}] ${email} (PIN: ${u.pin || "-"})`);
+        console.log(`  [User ${u.role}] ${email} (PIN: ${u.pin ? "configured" : "-"})`);
       }
     }
   }

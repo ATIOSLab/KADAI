@@ -49,8 +49,11 @@ export async function POST(request: NextRequest) {
     const requestRecord = isMaster
       ? null
       : await prisma.demoRequest.findFirst({
-          where: { accessCode: { equals: cleanCode, mode: "insensitive" } },
-          select: { id: true },
+          where: {
+            accessCode: { equals: cleanCode, mode: "insensitive" },
+            status: { not: "REJECTED" },
+          },
+          select: { id: true, status: true },
         });
     if (!isMaster && !requestRecord) {
       return NextResponse.json(

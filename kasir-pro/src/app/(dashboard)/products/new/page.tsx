@@ -10,6 +10,13 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PackagePlus, Loader2, Sparkles } from "lucide-react";
@@ -38,6 +45,9 @@ export default function NewProductPage() {
   const [customCategory, setCustomCategory] = useState("");
   const [selectedUnit, setSelectedUnit] = useState("pcs");
   const [customUnit, setCustomUnit] = useState("");
+  const [productType, setProductType] = useState<
+    "FINISHED_GOOD" | "RAW_MATERIAL" | "MANUFACTURED" | "SERVICE"
+  >("FINISHED_GOOD");
   const [productImageFile, setProductImageFile] = useState<File | null>(null);
 
   useEffect(() => {
@@ -112,6 +122,11 @@ export default function NewProductPage() {
         uploadedImageUrl = uploadResponse.data.url;
       }
 
+      const rawThreshold = (formData.get("lowStockThreshold") as string)?.trim();
+      const parsedThreshold = rawThreshold === "" ? 10 : Number.parseInt(rawThreshold, 10);
+      const lowStockThreshold =
+        Number.isFinite(parsedThreshold) && parsedThreshold >= 0 ? parsedThreshold : 10;
+
       await apiFetch("/api/products", {
         method: "POST",
         body: {
@@ -121,8 +136,8 @@ export default function NewProductPage() {
           description: (formData.get("description") as string)?.trim() || null,
           unit: resolvedUnit,
           categoryId,
-          lowStockThreshold:
-            parseInt(formData.get("lowStockThreshold") as string) || 10,
+          productType,
+          lowStockThreshold,
           image: uploadedImageUrl,
         },
       });
@@ -191,6 +206,7 @@ export default function NewProductPage() {
   return (
     <div className="max-w-2xl mx-auto space-y-6 animate-slide-up">
       <PageHeader
+        eyebrow="Katalog & Rantai Pasok"
         title="Tambah Produk Baru"
         description="Isi detail produk yang ingin ditambahkan"
         icon={PackagePlus}
@@ -364,15 +380,47 @@ export default function NewProductPage() {
                   </p>
                 )}
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="lowStockThreshold">Batas Stok Rendah</Label>
-                <Input
-                  id="lowStockThreshold"
-                  name="lowStockThreshold"
-                  type="number"
-                  defaultValue="10"
-                  min="0"
-                />
+              {productType !== "SERVICE" && (
+                <div className="space-y-2">
+                  <Label htmlFor="lowStockThreshold">Batas Stok Rendah</Label>
+                  <Input
+                    id="lowStockThreshold"
+                    name="lowStockThreshold"
+                    type="number"
+                    defaultValue="10"
+                    min="0"
+                  />
+                </div>
+              )}
+              <div className="space-y-2 md:col-span-2">
+                <Label htmlFor="productType">Jenis Produk</Label>
+                <Select
+                  value={productType}
+                  onValueChange={(val) =>
+                    setProductType(
+                      val as "FINISHED_GOOD" | "RAW_MATERIAL" | "MANUFACTURED" | "SERVICE"
+                    )
+                  }
+                >
+                  <SelectTrigger id="productType" aria-label="Jenis Produk">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="FINISHED_GOOD">Barang Siap Jual (Produk Fisik)</SelectItem>
+                    <SelectItem value="SERVICE">Jasa / Layanan (Tanpa Stok Fisik)</SelectItem>
+                    <SelectItem value="MANUFACTURED">Menu / Produk Ber-Resep (BOM)</SelectItem>
+                    <SelectItem value="RAW_MATERIAL">Bahan Baku Produksi</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  {productType === "SERVICE"
+                    ? "Produk jasa tidak memerlukan stok fisik saat dijual di kasir (cocok untuk laundry, salon, bengkel, atau biaya layanan)."
+                    : productType === "MANUFACTURED"
+                      ? "Produk yang diracik dari bahan baku melalui Resep (BOM) atau diproduksi per batch."
+                      : productType === "RAW_MATERIAL"
+                        ? "Bahan mentah yang dipakai sebagai komponen resep produk lain."
+                        : "Produk fisik standar dengan pelacakan stok keluar-masuk otomatis."}
+                </p>
               </div>
             </div>
 
@@ -388,8 +436,7 @@ export default function NewProductPage() {
             </div>
 
             {/* Gambar Produk */}
-            <div className="space-y-4">
-              <h3 className="text-lg font-bold">Gambar Produk</h3>
+            <div className="space-y-3">
               <ProductImageUpload
                 value={null}
                 file={productImageFile}

@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { PackagePlus, Loader2, Sparkles } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api";
+import { useSessionUser } from "@/hooks/use-session-user";
 import {
   cleanupUploadedProductImage,
   uploadProductImage,
@@ -33,6 +34,9 @@ const OTHER_CATEGORY_VALUE = "__other__";
 
 export default function NewProductPage() {
   const router = useRouter();
+  const { user } = useSessionUser();
+  const recipeBomEnabled = user?.capabilities?.recipeBom !== false;
+  const inventoryTrackingEnabled = user?.capabilities?.inventoryTracking !== false;
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [units, setUnits] = useState<UnitOption[]>([]);
@@ -380,7 +384,7 @@ export default function NewProductPage() {
                   </p>
                 )}
               </div>
-              {productType !== "SERVICE" && (
+              {productType !== "SERVICE" && inventoryTrackingEnabled && (
                 <div className="space-y-2">
                   <Label htmlFor="lowStockThreshold">Batas Stok Rendah</Label>
                   <Input
@@ -408,8 +412,12 @@ export default function NewProductPage() {
                   <SelectContent>
                     <SelectItem value="FINISHED_GOOD">Barang Siap Jual (Produk Fisik)</SelectItem>
                     <SelectItem value="SERVICE">Jasa / Layanan (Tanpa Stok Fisik)</SelectItem>
-                    <SelectItem value="MANUFACTURED">Menu / Produk Ber-Resep (BOM)</SelectItem>
-                    <SelectItem value="RAW_MATERIAL">Bahan Baku Produksi</SelectItem>
+                    {recipeBomEnabled && (
+                      <>
+                        <SelectItem value="MANUFACTURED">Menu / Produk Ber-Resep (BOM)</SelectItem>
+                        <SelectItem value="RAW_MATERIAL">Bahan Baku Produksi</SelectItem>
+                      </>
+                    )}
                   </SelectContent>
                 </Select>
                 <p className="text-xs text-muted-foreground">

@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { Plus_Jakarta_Sans, Geist_Mono, Saira } from "next/font/google";
 import { Toaster } from "sonner";
 import { ConfirmProvider } from "@/components/shared/confirm-dialog";
+import { SessionProvider } from "@/components/shared/session-provider";
 import { ThemeProvider } from "@/components/shared/theme-provider";
 import { cn } from "@/lib/utils";
 import { PwaRegister } from "@/components/shared/pwa-register";
@@ -256,7 +257,9 @@ export default async function RootLayout({
         <ThemeProvider nonce={nonce}>
           <PwaRegister />
           <ReferralTracker />
-          <ConfirmProvider>{children}</ConfirmProvider>
+          <SessionProvider>
+            <ConfirmProvider>{children}</ConfirmProvider>
+          </SessionProvider>
           <Toaster
             position="top-right"
             richColors

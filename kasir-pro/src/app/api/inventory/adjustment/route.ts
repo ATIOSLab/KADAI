@@ -7,6 +7,7 @@ import { logActivity } from "@/lib/activity-logger";
 import { INVENTORY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { getSessionUserFromRequest } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
 import { z } from "zod";
 
 const adjustmentSchema = z.object({
@@ -41,6 +42,14 @@ export async function POST(request: NextRequest) {
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return NextResponse.json({ error: scope.message }, { status: scope.status });
+    }
+
+    const capCheck = await requireTenantCapability(scope.storeId, "inventoryTracking");
+    if (!capCheck.allowed) {
+      return NextResponse.json(
+        { error: capCheck.message, code: capCheck.code },
+        { status: 403 }
+      );
     }
 
     const body = await request.json();

@@ -617,8 +617,8 @@ test("sesi tanpa storeId mengembalikan store null, bukan tenant sembarang (SEC-0
   );
   assert.match(
     session,
-    /storeName: sessionUser\.storeName \?\? store\?\.name \?\? null/,
-    "storeName tidak boleh diisi store tenant saat sesi tanpa storeId"
+    /storeName: store\?\.name \?\? sessionUser\.storeName \?\? null/,
+    "storeName harus mengambil store.name DB (atau fallback sessionUser) dan null bila sesi tanpa storeId"
   );
 });
 

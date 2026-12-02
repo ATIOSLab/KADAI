@@ -4,6 +4,8 @@ import { parseSessionUser } from "@/lib/session";
 import { prisma } from "@/lib/prisma";
 import { canAccessPath, getDefaultPathForRole } from "@/lib/rbac";
 import { isRouteAvailableForBusinessType } from "@/lib/business-catalog";
+import { getRequiredCapabilityForRoute } from "@/lib/capabilities";
+import { getTenantCapabilities } from "@/lib/tenant-capabilities";
 import { isCsrfSafe, SECURITY_HEADERS, buildCspHeader } from "@/lib/security";
 
 const publicPages = [
@@ -217,10 +219,26 @@ export async function proxy(request: NextRequest) {
   if (!isApi && !canAccessPath(pathname, user.role)) {
     return secure(NextResponse.redirect(new URL(getDefaultPathForRole(user.role), request.url)));
   }
-  // Gerbang vertikal (fail-closed): halaman & API modul spesifik-vertikal
-  // (meja/QR, KDS, katering, laundry) hanya untuk toko dengan jenis usaha yang
-  // memilikinya — menu yang disembunyikan tidak bisa dibuka lewat URL langsung.
-  if (!isRouteAvailableForBusinessType(pathname, businessType)) {
+  // Gerbang kapabilitas modular (Single Source of Truth, fail-closed):
+  // Menggabungkan BusinessType preset, Store.featureConfig, dan PlanLimits.
+  // Hanya jika rute tidak dipetakan ke kapabilitas, jatuhkan ke katalog vertikal.
+  const requiredCapability =
+    user.role !== "SUPER_ADMIN" ? getRequiredCapabilityForRoute(pathname) : null;
+  if (requiredCapability !== null && user.storeId) {
+    const capabilities = await getTenantCapabilities(user.storeId);
+    if (!capabilities[requiredCapability]) {
+      const denied = isApi
+        ? NextResponse.json(
+            {
+              error: "Modul ini sedang nonaktif untuk toko Anda atau belum dicakup paket.",
+              code: "CAPABILITY_DISABLED",
+            },
+            { status: 403 }
+          )
+        : NextResponse.redirect(new URL("/dashboard?modul=tidak-tersedia", request.url));
+      return secure(denied);
+    }
+  } else if (!isRouteAvailableForBusinessType(pathname, businessType)) {
     const denied = isApi
       ? NextResponse.json(
           { error: "Modul ini tidak tersedia untuk jenis usaha toko Anda" },

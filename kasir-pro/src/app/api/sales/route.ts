@@ -281,6 +281,25 @@ export async function POST(request: NextRequest) {
     const body = await request.json();
     const data = checkoutSchema.parse(body);
 
+    const isCateringRequest =
+      data.cateringEventDate !== undefined && data.cateringEventDate !== null;
+    if (data.tableId && !tenantCapabilities.tableManagement) {
+      return jsonError(
+        'Fitur "Manajemen Meja & QR Menu" sedang nonaktif untuk toko ini.',
+        403,
+        undefined,
+        "CAPABILITY_DISABLED"
+      );
+    }
+    if (data.paymentType === "TEMPO" && !isCateringRequest && !tenantCapabilities.creditSales) {
+      return jsonError(
+        'Fitur "Penjualan Tempo / Piutang" sedang nonaktif untuk toko ini.',
+        403,
+        undefined,
+        "CAPABILITY_DISABLED"
+      );
+    }
+
     // Isolasi tenant: cabang (outlet), meja (table), dan pelanggan (customer)
     // yang dipilih klien WAJIB divalidasi milik tenant pemanggil SEBELUM transaksi dibuat.
     if (data.outletId) {
@@ -439,8 +458,9 @@ export async function POST(request: NextRequest) {
           throw new ApiBusinessError("Produk tidak tersedia", 409, "PRODUCT_INACTIVE");
         }
 
-        if (product.productType === "SERVICE") {
-          // Produk Jasa (SERVICE): tidak memerlukan stok fisik maupun pemotongan batch.
+        if (product.productType === "SERVICE" || !tenantCapabilities.inventoryTracking) {
+          // Produk Jasa (SERVICE) atau saat Pelacakan Stok Barang nonaktif:
+          // tidak memerlukan stok fisik maupun pemotongan batch.
           // Harga jual tetap bersumber dari server (batch harga terbaru/aktif), bukan body POS.
           const servicePriceBatch = await tx.productBatch.findFirst({
             where: {
@@ -629,9 +649,13 @@ export async function POST(request: NextRequest) {
         timezone
       );
 
-      // 3. Tarif PB1 & service charge - satu implementasi bersama pratinjau
-      //    keranjang POS dan menu QR publik (src/lib/pricing-rates.ts)
-      const pricingRates = resolvePricingRates({ outlet: outletPricing, store });
+      // 3. Tarif pajak & service charge - satu implementasi bersama pratinjau
+      //    keranjang POS dan menu QR publik (src/lib/pricing-rates.ts), dikontrol
+      //    oleh kapabilitas `transactionTax`.
+      const rawPricingRates = resolvePricingRates({ outlet: outletPricing, store });
+      const pricingRates = tenantCapabilities.transactionTax
+        ? rawPricingRates
+        : { ...rawPricingRates, taxRate: 0, serviceChargeRate: 0 };
 
       // 4. Calculate totals
       const transactionDiscount = new Decimal(data.discountAmount || 0);

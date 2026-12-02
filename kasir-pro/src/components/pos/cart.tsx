@@ -6,6 +6,7 @@ import { CartItemRow } from "@/components/pos/cart-item";
 import { CheckoutDialog } from "@/components/pos/checkout-dialog";
 import { useConfirm } from "@/components/shared/confirm-dialog";
 import { useCart } from "@/hooks/use-cart";
+import { useSessionUser } from "@/hooks/use-session-user";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn, formatCurrency, formatNumber } from "@/lib/utils";
@@ -24,6 +25,7 @@ export function Cart({ onClose }: CartProps) {
   const setPricing = useCart((state) => state.setPricing);
   const discountTotal = useCart((state) => state.discountTotal);
   const setDiscountTotal = useCart((state) => state.setDiscountTotal);
+  const { version: sessionVersion } = useSessionUser();
   const confirm = useConfirm();
   const [showCheckout, setShowCheckout] = useState(false);
     // Batas diskon tenant: dipakai untuk peringatan dini di keranjang.
@@ -66,7 +68,7 @@ export function Cart({ onClose }: CartProps) {
     return () => {
       cancelled = true;
     };
-  }, [setPricing]);
+  }, [setPricing, sessionVersion]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {

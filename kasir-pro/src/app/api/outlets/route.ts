@@ -8,6 +8,7 @@ import { resolveTenantScope } from "@/lib/tenant-scope";
 import { logActivity } from "@/lib/activity-logger";
 import { outletDeactivationBlocker } from "@/lib/outlet-lifecycle";
 import { checkFeature, checkOutletLimit } from "@/lib/plan-limits";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
 
 // GET /api/outlets — daftar cabang milik tenant pemanggil.
 // Baca (read-only) terbuka untuk SEMUA peran tenant terautentikasi (KD-P4 /
@@ -55,6 +56,16 @@ export async function POST(req: NextRequest) {
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return jsonError(scope.message, scope.status);
+    }
+
+    const existingOutletCount = await prisma.outlet.count({
+      where: { storeId: scope.storeId, isActive: true },
+    });
+    if (existingOutletCount >= 1) {
+      const capCheck = await requireTenantCapability(scope.storeId, "multiOutlet");
+      if (!capCheck.allowed) {
+        return jsonError(capCheck.message, 403, undefined, capCheck.code);
+      }
     }
 
     const body = await req.json();

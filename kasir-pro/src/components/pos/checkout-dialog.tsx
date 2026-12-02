@@ -32,7 +32,6 @@ import { describeTaxType } from "@/lib/tax-labels";
 import { cn, formatCurrency, formatNumber } from "@/lib/utils";
 import { thermalPrinter } from "@/lib/escpos/driver";
 import { useSessionUser } from "@/hooks/use-session-user";
-import { getModulesForType, isBusinessType } from "@/lib/business-catalog";
 
 const paymentMethods = [
   { id: "CASH", label: "Tunai", icon: Banknote, color: "bg-accent-success" },
@@ -67,12 +66,13 @@ function sanitizeAmountInput(value: string) {
 }
 
 export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
-  const { user } = useSessionUser();
-  const supportsTables = Boolean(
-    user?.businessType &&
-      isBusinessType(user.businessType) &&
-      getModulesForType(user.businessType).some((m) => m.key === "tables")
-  );
+  const { user, version: sessionVersion } = useSessionUser();
+  const supportsTables = Boolean(user?.capabilities?.tableManagement);
+  const creditSalesEnabled = user?.capabilities?.creditSales !== false;
+  const loyaltyEnabled = Boolean(user?.capabilities?.customerLoyalty);
+  const visiblePaymentMethods = creditSalesEnabled
+    ? paymentMethods
+    : paymentMethods.filter((m) => m.id !== "TEMPO");
   const supportsDineIn = Boolean(
     supportsTables || user?.businessType?.startsWith("FNB_")
   );
@@ -110,14 +110,10 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
     const [customerSearchError, setCustomerSearchError] = useState<string | null>(null);
 
     useEffect(() => {
+      if (!open) return;
       // Batas diskon tenant dipakai untuk memberi peringatan lebih awal.
-      // Kegagalan memuatnya TIDAK menyesatkan: diskon besar tetap diverifikasi
-      // server saat checkout (DISCOUNT_APPROVAL_REQUIRED) dan form menampilkan
-      // kolom PIN supervisor. Jadi cukup dicatat di console, bukan toast.
       fetch("/api/pos/pricing", { cache: "no-store" })
         .then((res) => {
-          // Balasan HTTP gagal juga dicatat (bukan senyap), walau tidak
-          // menyesatkan karena server tetap memverifikasi saat bayar.
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           return res.json();
         })
@@ -131,7 +127,13 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
             error
           );
         });
-    }, []);
+    }, [open, sessionVersion]);
+
+    useEffect(() => {
+      if (!creditSalesEnabled && paymentType === "TEMPO") {
+        setPaymentType("CASH");
+      }
+    }, [creditSalesEnabled, paymentType]);
 
   useEffect(() => {
     if (!open || !supportsTables) {
@@ -636,7 +638,7 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
           <div className="space-y-2">
             <Label>Metode Pembayaran</Label>
             <div className="grid grid-cols-2 gap-2">
-              {paymentMethods.map((method) => {
+              {visiblePaymentMethods.map((method) => {
                 const Icon = method.icon;
 
                 return (
@@ -739,11 +741,12 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
                 <div className="flex items-center justify-between rounded-lg border border-border-default px-3 py-2">
                   <div>
                     <span className="font-bold text-sm">{customerName}</span>
-                    {customerResults.find((c) => c.id === customerId)?.memberTier && (
-                      <span className="ml-2 text-[10px] text-muted-foreground uppercase">
-                        {customerResults.find((c) => c.id === customerId)?.memberTier}
-                      </span>
-                    )}
+                    {loyaltyEnabled &&
+                      customerResults.find((c) => c.id === customerId)?.memberTier && (
+                        <span className="ml-2 text-[10px] text-muted-foreground uppercase">
+                          {customerResults.find((c) => c.id === customerId)?.memberTier}
+                        </span>
+                      )}
                   </div>
                   <button
                     type="button"
@@ -786,9 +789,11 @@ export function CheckoutDialog({ open, onOpenChange }: CheckoutDialogProps) {
                           {c.phone && (
                             <span className="text-muted-foreground ml-2">{c.phone}</span>
                           )}
-                          <span className="text-[10px] text-muted-foreground uppercase ml-2">
-                            {c.memberTier}
-                          </span>
+                          {loyaltyEnabled && (
+                            <span className="text-[10px] text-muted-foreground uppercase ml-2">
+                              {c.memberTier}
+                            </span>
+                          )}
                         </button>
                       ))}
                     </div>

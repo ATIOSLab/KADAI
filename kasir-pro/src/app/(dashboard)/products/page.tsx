@@ -155,9 +155,13 @@ export default function ProductsPage() {
   return (
     <div className="space-y-6 animate-slide-up">
       <PageHeader
-        title="Katalog Produk & Resep"
-        eyebrow="Katalog & Rantai Pasok"
-        description="Kelola katalog produk, varian, dan resep Bill of Materials (BOM)"
+        title={recipeBomEnabled ? "Katalog Produk & Resep" : "Katalog Produk"}
+        eyebrow={recipeBomEnabled ? "Katalog & Rantai Pasok" : "Katalog Produk"}
+        description={
+          recipeBomEnabled
+            ? "Kelola katalog produk, varian, dan resep Bill of Materials (BOM)"
+            : "Kelola daftar produk, SKU, harga jual, dan kategori usaha"
+        }
         icon={Package}
       >
         <div className="flex flex-wrap items-center gap-2">

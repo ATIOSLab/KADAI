@@ -4,6 +4,7 @@ import { getServerSessionUser } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import { resolvePricingRates } from "@/lib/pricing-rates";
 import { POS_ROLES, hasRequiredRole } from "@/lib/rbac";
+import { getTenantCapabilities } from "@/lib/tenant-capabilities";
 
 /**
  * GET /api/pos/pricing
@@ -55,34 +56,43 @@ export async function GET() {
           select: outletSelect,
         });
 
-    const store = await prisma.store.findUnique({
-      where: { id: scope.storeId },
-      select: {
-        taxRate: true,
-        serviceChargeRate: true,
-        taxInclusive: true,
-        enableRounding: true,
-        taxType: true,
-        maxCashierDiscountPercent: true,
-      },
-    });
+    const [store, tenantCapabilities] = await Promise.all([
+      prisma.store.findUnique({
+        where: { id: scope.storeId },
+        select: {
+          taxRate: true,
+          serviceChargeRate: true,
+          taxInclusive: true,
+          enableRounding: true,
+          taxType: true,
+          maxCashierDiscountPercent: true,
+        },
+      }),
+      getTenantCapabilities(scope.storeId),
+    ]);
 
-    const rates = resolvePricingRates({ outlet, store });
+    const rawRates = resolvePricingRates({ outlet, store });
+    const rates = tenantCapabilities.transactionTax
+      ? rawRates
+      : { ...rawRates, taxRate: 0, serviceChargeRate: 0 };
 
-    return NextResponse.json({
-      success: true,
-      data: {
-        outlet: outlet ?? null,
-        taxType: store?.taxType ?? "NONE",
-        rates,
-        // Batas diskon kasir ikut dikirim supaya layar kasir bisa memperingatkan
-        // SEBELUM checkout, bukan setelah transaksi ditolak server.
-        discountPolicy: {
-          maxCashierDiscountPercent: Number(store?.maxCashierDiscountPercent ?? 10),
-          role: sessionUser.role,
+    return NextResponse.json(
+      {
+        success: true,
+        data: {
+          outlet: outlet ?? null,
+          taxType: tenantCapabilities.transactionTax ? (store?.taxType ?? "NONE") : "NONE",
+          rates,
+          // Batas diskon kasir ikut dikirim supaya layar kasir bisa memperingatkan
+          // SEBELUM checkout, bukan setelah transaksi ditolak server.
+          discountPolicy: {
+            maxCashierDiscountPercent: Number(store?.maxCashierDiscountPercent ?? 10),
+            role: sessionUser.role,
+          },
         },
       },
-    });
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error) {
     console.error("GET /api/pos/pricing error:", error);
     return NextResponse.json({ error: "Gagal memuat tarif pajak & service charge" }, { status: 500 });

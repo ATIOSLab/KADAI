@@ -9,6 +9,7 @@ import { getSessionUserFromRequest } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import { INVENTORY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { checkProductLimit, checkSkuLimit } from "@/lib/plan-limits";
+import { getTenantCapabilities } from "@/lib/tenant-capabilities";
 import { ZodError } from "zod";
 
 function normalizeUnitName(name: string) {
@@ -71,7 +72,7 @@ export async function GET(request: NextRequest) {
       ...(categoryId && { categoryId }),
     };
 
-    const [products, total] = await Promise.all([
+    const [products, total, tenantCapabilities] = await Promise.all([
       prisma.product.findMany({
         where,
         include: {
@@ -89,7 +90,36 @@ export async function GET(request: NextRequest) {
         take: limit,
       }),
       prisma.product.count({ where }),
+      getTenantCapabilities(scope.storeId),
     ]);
+
+    // Untuk produk SERVICE atau toko dengan Pelacakan Stok nonaktif, pastikan harga jual
+    // tetap tersedia walau belum/tidak ada batch dengan remainingQty > 0.
+    const needsFallbackPriceIds = products
+      .filter(
+        (p) =>
+          p.batches.length === 0 &&
+          (p.productType === "SERVICE" || !tenantCapabilities.inventoryTracking)
+      )
+      .map((p) => p.id);
+
+    const fallbackPriceByProduct = new Map<string, number>();
+    if (needsFallbackPriceIds.length > 0) {
+      const refBatches = await prisma.productBatch.findMany({
+        where: {
+          productId: { in: needsFallbackPriceIds },
+          sellingPrice: { gt: 0 },
+          ...(outletFilter ? { OR: [{ outletId: outletFilter }, { outletId: null }] } : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        select: { productId: true, sellingPrice: true },
+      });
+      for (const b of refBatches) {
+        if (!fallbackPriceByProduct.has(b.productId)) {
+          fallbackPriceByProduct.set(b.productId, Number(b.sellingPrice));
+        }
+      }
+    }
 
     // Add computed fields
     const productsWithStock = products.map((product) => {
@@ -100,7 +130,7 @@ export async function GET(request: NextRequest) {
       const currentSellingPrice =
         product.batches.length > 0
           ? Number(product.batches[0].sellingPrice)
-          : null;
+          : fallbackPriceByProduct.get(product.id) ?? null;
 
       const safeBatches = product.batches;
 

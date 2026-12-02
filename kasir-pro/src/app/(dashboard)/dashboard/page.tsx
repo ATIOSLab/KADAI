@@ -217,12 +217,14 @@ export default function DashboardPage() {
               Produk Baru
             </Link>
           </Button>
-          <Button variant="outline" size="sm" asChild className="min-h-10 text-xs font-semibold">
-            <Link href="/inventory/restock">
-              <Warehouse className="mr-1 size-3.5 text-muted-foreground" />
-              Restock Stok
-            </Link>
-          </Button>
+          {currentUser?.capabilities?.inventoryTracking !== false && (
+            <Button variant="outline" size="sm" asChild className="min-h-10 text-xs font-semibold">
+              <Link href="/inventory/restock">
+                <Warehouse className="mr-1 size-3.5 text-muted-foreground" />
+                Restock Stok
+              </Link>
+            </Button>
+          )}
           <Button size="sm" asChild className="min-h-10 text-xs font-bold bg-accent-primary hover:brightness-110">
             <Link href="/pos">
               <ScanLine className="mr-1 size-3.5" />

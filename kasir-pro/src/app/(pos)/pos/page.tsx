@@ -46,6 +46,7 @@ export default function PosPage() {
     user?.role === "ADMIN" ||
     user?.role === "MANAGER" ||
     user?.role === "ACCOUNTANT";
+  const cashierShiftEnabled = user?.capabilities?.cashierShift !== false;
   const backHref = user?.role === "CASHIER" ? "/sales" : "/dashboard";
   const backLabel = user?.role === "CASHIER" ? "Kembali ke Riwayat Penjualan" : "Kembali ke Dashboard";
 
@@ -121,17 +122,19 @@ export default function PosPage() {
             </Button>
           )}
 
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setIsShiftOpen(true)}
-            className="text-xs font-bold h-10 px-2.5 flex items-center gap-1.5 border-slate-300"
-            title="Laporan Kas & Tutup Shift"
-            aria-label="Laporan Kas & Tutup Shift"
-          >
-            <Calculator className="size-3.5 text-primary" />
-            <span className="hidden sm:inline">Tutup Shift</span>
-          </Button>
+          {cashierShiftEnabled && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setIsShiftOpen(true)}
+              className="text-xs font-bold h-10 px-2.5 flex items-center gap-1.5 border-slate-300"
+              title="Laporan Kas & Tutup Shift"
+              aria-label="Laporan Kas & Tutup Shift"
+            >
+              <Calculator className="size-3.5 text-primary" />
+              <span className="hidden sm:inline">Tutup Shift</span>
+            </Button>
+          )}
 
           <span className="text-xs font-semibold text-muted-foreground hidden sm:inline-block">
             {roleLabel}: {user?.name ?? "Memuat..."}
@@ -191,7 +194,9 @@ export default function PosPage() {
         </div>
       </div>
 
-      <ShiftDialog open={isShiftOpen} onOpenChange={setIsShiftOpen} />
+      {cashierShiftEnabled && (
+        <ShiftDialog open={isShiftOpen} onOpenChange={setIsShiftOpen} />
+      )}
       <CashMovementDialog
         open={isCashMovementOpen}
         onOpenChange={setIsCashMovementOpen}

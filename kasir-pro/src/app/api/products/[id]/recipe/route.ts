@@ -4,6 +4,7 @@ import { getServerSessionUser } from "@/lib/session";
 import { INVENTORY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { Decimal } from "@prisma/client/runtime/library";
 import { resolveTenantScope } from "@/lib/tenant-scope";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
 import { logActivity } from "@/lib/activity-logger";
 import { z } from "zod";
 
@@ -135,6 +136,14 @@ export async function PUT(
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return NextResponse.json({ error: scope.message }, { status: scope.status });
+    }
+
+    const capCheck = await requireTenantCapability(scope.storeId, "recipeBom");
+    if (!capCheck.allowed) {
+      return NextResponse.json(
+        { error: capCheck.message, code: capCheck.code },
+        { status: 403 }
+      );
     }
 
     const { id } = await params;

@@ -26,6 +26,7 @@ import {
 import type { AppRole } from "@/lib/rbac";
 import { typesWithModule } from "@/lib/business-catalog";
 import type { CapabilityKey } from "@/lib/capabilities";
+import type { ClientSessionUser } from "@/hooks/use-session-user";
 
 export interface NavigationItem {
   href: string;
@@ -137,6 +138,7 @@ export const navigationSections: NavigationSection[] = [
         description: "Pantau stok tersedia, restock, penyesuaian, dan batch (bila aktif).",
         icon: Warehouse,
         roles: ["ADMIN", "MANAGER", "INVENTORY"],
+        capability: "inventoryTracking",
       },
       {
         href: "/inventory/transfers",
@@ -227,6 +229,7 @@ export const navigationSections: NavigationSection[] = [
         description: "Pengaturan lokasi cabang, tarif pajak per cabang, dan operasional.",
         icon: Building,
         roles: ["ADMIN", "MANAGER"],
+        capability: "multiOutlet",
       },
       {
         href: "/activity-log",
@@ -324,6 +327,30 @@ export const bottomTabs: NavigationItem[] = findNavItems([
   "/sales",
   "/reports",
 ]);
+
+export function isNavItemVisible(
+  item: NavigationItem,
+  currentUser: ClientSessionUser | null
+): boolean {
+  const matchesRole =
+    !item.roles || (currentUser ? item.roles.includes(currentUser.role) : false);
+  if (!matchesRole) {
+    return false;
+  }
+
+  // Single Source of Truth: jika item memiliki kapabilitas dan peta kapabilitas
+  // tenant sudah teresolusi di sesi, pakai hasil resolusi tersebut (mengalahkan
+  // aturan statis businessTypes agar preset dapat diaktifkan/dinonaktifkan).
+  if (item.capability && currentUser?.capabilities) {
+    return currentUser.capabilities[item.capability] === true;
+  }
+
+  const matchesBusiness =
+    !item.businessTypes ||
+    !currentUser?.businessType ||
+    item.businessTypes.includes(currentUser.businessType);
+  return matchesBusiness;
+}
 
 export function getBottomTabsForRole(role?: AppRole): NavigationItem[] {
   switch (role) {

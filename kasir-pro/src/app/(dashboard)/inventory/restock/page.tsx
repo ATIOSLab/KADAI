@@ -15,6 +15,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Warehouse, Loader2, Calculator } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api";
 import { formatCurrency, formatNumber } from "@/lib/utils";
+import { useSessionUser } from "@/hooks/use-session-user";
 import type { ProductWithStock } from "@/types";
 
 const DEFAULT_MARKUP_PERCENT = 30;
@@ -74,6 +75,8 @@ function calculateMarginPercent(cost: number, sellingPrice: number) {
 
 export default function RestockPage() {
   const router = useRouter();
+  const { user } = useSessionUser();
+  const batchExpiryEnabled = Boolean(user?.capabilities?.batchExpiry);
   const [loading, setLoading] = useState(false);
   const [products, setProducts] = useState<ProductWithStock[]>([]);
   const [loadingProducts, setLoadingProducts] = useState(true);
@@ -508,15 +511,17 @@ export default function RestockPage() {
             )}
 
             {/* Dates */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className={batchExpiryEnabled ? "grid grid-cols-1 md:grid-cols-2 gap-4" : "space-y-2"}>
               <div className="space-y-2">
                 <Label htmlFor="restock-purchase-date">Tanggal Pembelian</Label>
                 <Input id="restock-purchase-date" name="purchaseDate" type="date" />
               </div>
-              <div className="space-y-2">
-                <Label htmlFor="restock-expiry-date">Tanggal Kedaluwarsa</Label>
-                <Input id="restock-expiry-date" name="expiryDate" type="date" />
-              </div>
+              {batchExpiryEnabled && (
+                <div className="space-y-2">
+                  <Label htmlFor="restock-expiry-date">Tanggal Kedaluwarsa</Label>
+                  <Input id="restock-expiry-date" name="expiryDate" type="date" />
+                </div>
+              )}
             </div>
 
             {/* Notes */}

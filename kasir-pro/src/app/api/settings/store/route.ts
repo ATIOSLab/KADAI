@@ -5,12 +5,23 @@ import { ADMIN_ONLY_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { getSessionUserFromRequest } from "@/lib/session";
 import { resolveTenantScope } from "@/lib/tenant-scope";
 import { logActivity } from "@/lib/activity-logger";
-import { CAPABILITY_KEYS, parseFeatureConfig } from "@/lib/capabilities";
-import { getTenantCapabilities } from "@/lib/tenant-capabilities";
+import {
+  CAPABILITY_KEYS,
+  getCapabilityLabel,
+  isCapabilityLockedByPlan,
+  parseFeatureConfig,
+  resolveStoreCapabilities,
+  validateCapabilityDependencies,
+} from "@/lib/capabilities";
+import {
+  getTenantCapabilities,
+  getTenantOperationalSafetySnapshot,
+  validateCapabilityDeactivation,
+} from "@/lib/tenant-capabilities";
 import { getTenantPlanLimits } from "@/lib/plan-limits";
 
 const featureConfigSchema = z
-  .record(z.enum(CAPABILITY_KEYS), z.boolean())
+  .partialRecord(z.enum(CAPABILITY_KEYS), z.boolean())
   .optional();
 
 const storeUpdateSchema = z.object({
@@ -42,8 +53,6 @@ const storeUpdateSchema = z.object({
   taxInclusive: z.boolean().optional(),
   serviceChargeRate: z.coerce.number().min(0).max(100).optional(),
   enableRounding: z.boolean().optional(),
-  /// Batas diskon manual untuk kasir (persen dari subtotal). Di atas angka ini
-  /// kasir wajib meminta PIN supervisor di layar pembayaran.
   maxCashierDiscountPercent: z.coerce
     .number("Batas diskon kasir harus berupa angka")
     .min(0, "Batas diskon tidak boleh negatif")
@@ -68,30 +77,34 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    // Lingkup tenant: hanya store milik tenant pemanggil (SUPER_ADMIN ditolak 403).
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return NextResponse.json({ error: scope.message }, { status: scope.status });
     }
 
-    const [store, capabilities, planLimits] = await Promise.all([
+    const [store, capabilities, planLimits, operationalSafety] = await Promise.all([
       prisma.store.findUnique({
         where: { id: scope.storeId },
       }),
       getTenantCapabilities(scope.storeId),
       getTenantPlanLimits(scope.storeId),
+      getTenantOperationalSafetySnapshot(scope.storeId),
     ]);
     if (!store) {
       return NextResponse.json({ error: "Toko tidak ditemukan" }, { status: 404 });
     }
 
-    return NextResponse.json({
-      data: {
-        ...store,
-        capabilities,
-        planLimits,
+    return NextResponse.json(
+      {
+        data: {
+          ...store,
+          capabilities,
+          planLimits,
+          operationalSafety,
+        },
       },
-    });
+      { headers: { "Cache-Control": "no-store" } }
+    );
   } catch (error) {
     console.error("GET /api/settings/store error:", error);
     return NextResponse.json({ error: "Gagal memuat konfigurasi toko" }, { status: 500 });
@@ -113,7 +126,6 @@ export async function PUT(request: NextRequest) {
       );
     }
 
-    // Lingkup tenant: hanya store milik tenant pemanggil (SUPER_ADMIN ditolak 403).
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return NextResponse.json({ error: scope.message }, { status: scope.status });
@@ -122,7 +134,55 @@ export async function PUT(request: NextRequest) {
     const rawBody = await request.json();
     const validated = storeUpdateSchema.parse(rawBody);
 
-    // Normalisasi string kosong menjadi null untuk field opsional
+    const [existingStore, outlets, planLimits] = await Promise.all([
+      prisma.store.findUnique({
+        where: { id: scope.storeId },
+        select: {
+          id: true,
+          businessType: true,
+          featureConfig: true,
+          taxType: true,
+          taxRate: true,
+          taxInclusive: true,
+          serviceChargeRate: true,
+        },
+      }),
+      prisma.outlet.findMany({
+        where: { storeId: scope.storeId, isActive: true },
+        select: { id: true, taxType: true, taxRate: true },
+      }),
+      getTenantPlanLimits(scope.storeId),
+    ]);
+
+    if (!existingStore) {
+      return NextResponse.json({ error: "Toko tidak ditemukan" }, { status: 404 });
+    }
+
+    const activeOutletCount = outlets.length;
+    const prevHasActiveTax =
+      (existingStore.taxType !== "NONE" && Number(existingStore.taxRate) > 0) ||
+      outlets.some((o) => o.taxType !== "NONE" && Number(o.taxRate) > 0);
+
+    const prevCaps = resolveStoreCapabilities({
+      businessType: existingStore.businessType,
+      featureConfig: existingStore.featureConfig,
+      planLimits,
+      activeOutletCount,
+      hasActiveTax: prevHasActiveTax,
+    });
+
+    const nextTaxType = validated.taxType ?? existingStore.taxType;
+    const nextTaxRate = validated.taxRate ?? Number(existingStore.taxRate);
+    const nextServiceChargeRate =
+      validated.serviceChargeRate ?? Number(existingStore.serviceChargeRate);
+    const nextHasActiveTax =
+      (nextTaxType !== "NONE" && Number(nextTaxRate) > 0) ||
+      Number(nextServiceChargeRate) > 0 ||
+      outlets.some((o) => o.taxType !== "NONE" && Number(o.taxRate) > 0);
+
+    let featureWarnings: string[] = [];
+    const existingOverrides = parseFeatureConfig(existingStore.featureConfig);
+
     const updateData: Record<string, unknown> = {
       ...(validated.name !== undefined && { name: validated.name }),
       ...(validated.address !== undefined && { address: validated.address || null }),
@@ -147,27 +207,92 @@ export async function PUT(request: NextRequest) {
       ...(validated.costingMethod !== undefined && { costingMethod: validated.costingMethod }),
     };
 
-    const existingStore = await prisma.store.findUnique({
-      where: { id: scope.storeId },
-      select: {
-        id: true,
-        featureConfig: true,
-        taxType: true,
-        taxRate: true,
-        taxInclusive: true,
-        serviceChargeRate: true,
-      },
-    });
-    if (!existingStore) {
-      return NextResponse.json({ error: "Toko tidak ditemukan" }, { status: 404 });
-    }
-
     if (validated.featureConfig !== undefined) {
+      // 1. Cek entitlement paket jika pengguna mencoba mengaktifkan fitur terkunci
+      for (const key of CAPABILITY_KEYS) {
+        if (
+          validated.featureConfig[key] === true &&
+          isCapabilityLockedByPlan(key, planLimits, activeOutletCount)
+        ) {
+          return NextResponse.json(
+            {
+              error: `Fitur "${getCapabilityLabel(key)}" tidak tersedia pada paket langganan toko Anda. Silakan upgrade paket.`,
+              code: "CAPABILITY_PLAN_LOCKED",
+              capability: key,
+            },
+            { status: 403 }
+          );
+        }
+      }
+
+      const incomingOverrides = parseFeatureConfig(validated.featureConfig);
       const merged = {
-        ...parseFeatureConfig(existingStore.featureConfig),
-        ...validated.featureConfig,
+        ...existingOverrides,
+        ...incomingOverrides,
       };
+
+      // 2. Validasi graf dependensi pada map sebelum penutupan paksa
+      const preLimitCandidate = resolveStoreCapabilities({
+        businessType: existingStore.businessType,
+        featureConfig: merged,
+        planLimits: null,
+        activeOutletCount,
+        hasActiveTax: nextHasActiveTax,
+        skipDependencyClosure: true,
+      });
+      const depCheck = validateCapabilityDependencies(preLimitCandidate);
+      if (!depCheck.valid) {
+        return NextResponse.json(
+          {
+            error: depCheck.conflicts[0].message,
+            code: "CAPABILITY_DEPENDENCY_CONFLICT",
+            conflicts: depCheck.conflicts,
+          },
+          { status: 400 }
+        );
+      }
+
+      const candidateResolved = resolveStoreCapabilities({
+        businessType: existingStore.businessType,
+        featureConfig: merged,
+        planLimits,
+        activeOutletCount,
+        hasActiveTax: nextHasActiveTax,
+      });
+
+      // 3. Validasi keamanan operasional aktif (shift OPEN, antrean KDS, transfer pending)
+      const safetyCheck = await validateCapabilityDeactivation(
+        scope.storeId,
+        prevCaps,
+        candidateResolved
+      );
+      if (safetyCheck.blockers.length > 0) {
+        return NextResponse.json(
+          {
+            error: safetyCheck.blockers[0].message,
+            code: "ACTIVE_OPERATIONS_EXIST",
+            blockers: safetyCheck.blockers,
+          },
+          { status: 409 }
+        );
+      }
+      featureWarnings = safetyCheck.warnings;
       updateData.featureConfig = merged;
+    } else if (
+      validated.taxType !== undefined ||
+      validated.taxRate !== undefined ||
+      validated.serviceChargeRate !== undefined
+    ) {
+      // Sinkronkan kapabilitas pajak otomatis ketika admin menyimpan tarif aktif
+      const taxTurnedActive =
+        (nextTaxType !== "NONE" && Number(nextTaxRate) > 0) || Number(nextServiceChargeRate) > 0;
+      if (taxTurnedActive) {
+        updateData.featureConfig = {
+          ...existingOverrides,
+          transactionTax: true,
+          taxReport: true,
+        };
+      }
     }
 
     const store = await prisma.store.update({
@@ -175,7 +300,6 @@ export async function PUT(request: NextRequest) {
       data: updateData,
     });
 
-    // Audit log setiap perubahan konfigurasi toko, pajak, atau modul fitur
     await logActivity({
       userId: sessionUser.id,
       action: "USER_UPDATED",
@@ -204,9 +328,16 @@ export async function PUT(request: NextRequest) {
       },
     });
 
-    const capabilities = await getTenantCapabilities(scope.storeId);
+    const [capabilities, operationalSafety] = await Promise.all([
+      getTenantCapabilities(scope.storeId),
+      getTenantOperationalSafetySnapshot(scope.storeId),
+    ]);
 
-    return NextResponse.json({ success: true, data: { ...store, capabilities } });
+    return NextResponse.json({
+      success: true,
+      data: { ...store, capabilities, planLimits, operationalSafety },
+      warnings: featureWarnings,
+    });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(

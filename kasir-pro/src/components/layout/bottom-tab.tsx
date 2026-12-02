@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { getBottomTabsForRole, isActivePath } from "@/components/layout/navigation";
+import { getBottomTabsForRole, isActivePath, isNavItemVisible } from "@/components/layout/navigation";
 import { cn } from "@/lib/utils";
-import type { SessionUser } from "@/lib/session";
+import type { ClientSessionUser } from "@/hooks/use-session-user";
 
 interface BottomTabProps {
-  currentUser: SessionUser | null;
+  currentUser: ClientSessionUser | null;
 }
 
 export function BottomTab({ currentUser }: BottomTabProps) {
@@ -19,7 +19,9 @@ export function BottomTab({ currentUser }: BottomTabProps) {
     return null;
   }
 
-  const visibleTabs = getBottomTabsForRole(currentUser.role);
+  const visibleTabs = getBottomTabsForRole(currentUser.role).filter((item) =>
+    isNavItemVisible(item, currentUser)
+  );
 
   if (visibleTabs.length === 0) {
     return null;

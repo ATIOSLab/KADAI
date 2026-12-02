@@ -35,12 +35,19 @@ import {
 } from "lucide-react";
 import { apiFetch, ApiError } from "@/lib/api";
 import { paginateItems } from "@/lib/pagination";
+import { useConfirm } from "@/components/shared/confirm-dialog";
+import { useSessionUser } from "@/hooks/use-session-user";
 import {
   CAPABILITY_DEFINITIONS,
+  applyCapabilityToggleWithDependencies,
+  getCapabilityLabel,
+  getCapabilityPrerequisites,
+  isCapabilityLockedByPlan,
   type CapabilityKey,
   type CapabilityMap,
 } from "@/lib/capabilities";
 import type { PlanLimits } from "@/lib/plan-limits";
+import type { TenantOperationalSafetySnapshot } from "@/lib/tenant-capabilities";
 
 interface StoreData {
   id: string;
@@ -63,6 +70,7 @@ interface StoreData {
   costingMethod: "FIFO" | "FEFO" | "AVERAGE";
   capabilities?: CapabilityMap;
   planLimits?: PlanLimits | null;
+  operationalSafety?: TenantOperationalSafetySnapshot | null;
 }
 
 interface UserData {
@@ -92,11 +100,15 @@ const STORE_TAX_DEFAULT_RATE: Record<string, number> = {
 };
 
 export default function SettingsPage() {
+  const confirm = useConfirm();
+  const { refreshSession } = useSessionUser();
   // Store state
   const [loadingStore, setLoadingStore] = useState(true);
   const [savingStore, setSavingStore] = useState(false);
   const [capabilities, setCapabilities] = useState<CapabilityMap | null>(null);
   const [planLimits, setPlanLimits] = useState<PlanLimits | null>(null);
+  const [operationalSafety, setOperationalSafety] =
+    useState<TenantOperationalSafetySnapshot | null>(null);
   const [savingCapabilities, setSavingCapabilities] = useState(false);
   const [storeForm, setStoreForm] = useState({
     name: "",
@@ -178,6 +190,7 @@ export default function SettingsPage() {
         setCapabilities(res.data.capabilities);
       }
       setPlanLimits(res.data.planLimits ?? null);
+      setOperationalSafety(res.data.operationalSafety ?? null);
     } catch {
       toast.error("Gagal memuat konfigurasi toko");
     } finally {
@@ -245,8 +258,8 @@ export default function SettingsPage() {
           costingMethod: storeForm.costingMethod,
         },
       });
-      toast.success("Konfigurasi toko berhasil disimpan!");
-      fetchStore();
+      toast.success("Konfigurasi toko berhasil disimpan dan langsung diterapkan!");
+      await Promise.all([refreshSession({ broadcast: true }), fetchStore()]);
     } catch (err) {
       const message =
         err instanceof ApiError ? err.message : "Gagal menyimpan konfigurasi";
@@ -257,29 +270,93 @@ export default function SettingsPage() {
   };
 
   // ── Save Modular Capabilities ──
-  const handleToggleCapability = (key: CapabilityKey, nextVal: boolean) => {
-    setCapabilities((prev) => (prev ? { ...prev, [key]: nextVal } : prev));
+  const handleToggleCapability = async (key: CapabilityKey, nextVal: boolean) => {
+    if (!capabilities) return;
+    const { next, autoEnabled, autoDisabled } = applyCapabilityToggleWithDependencies(
+      capabilities,
+      key,
+      nextVal
+    );
+
+    if (autoEnabled.length > 0) {
+      const lockedAuto = autoEnabled.find((depKey) =>
+        isCapabilityLockedByPlan(
+          depKey,
+          planLimits,
+          operationalSafety?.activeOutletsCount ?? 0
+        )
+      );
+      if (lockedAuto) {
+        toast.error(
+          `Fitur "${getCapabilityLabel(key)}" membutuhkan "${getCapabilityLabel(lockedAuto)}" yang belum termasuk dalam paket langganan Anda.`
+        );
+        return;
+      }
+      const ok = await confirm(
+        `Mengaktifkan "${getCapabilityLabel(key)}" membutuhkan prasyarat berikut agar tetap aktif: ${autoEnabled
+          .map(getCapabilityLabel)
+          .join(", ")}. Aktifkan bersama-sama sekarang?`,
+        {
+          title: "Konfirmasi Prasyarat Fitur",
+          confirmLabel: "Aktifkan Bersama",
+          cancelLabel: "Batal",
+        }
+      );
+      if (!ok) return;
+    }
+
+    if (autoDisabled.length > 0) {
+      const ok = await confirm(
+        `Menonaktifkan "${getCapabilityLabel(key)}" juga akan menonaktifkan fitur turunannya: ${autoDisabled
+          .map(getCapabilityLabel)
+          .join(", ")}. Seluruh data historis tetap disimpan aman. Lanjutkan?`,
+        {
+          title: "Konfirmasi Penonaktifan Fitur Terkait",
+          confirmLabel: "Ya, Nonaktifkan",
+          cancelLabel: "Batal",
+          variant: "danger",
+        }
+      );
+      if (!ok) return;
+    }
+
+    setCapabilities(next);
   };
 
   const handleSaveCapabilities = async () => {
     if (!capabilities) return;
     setSavingCapabilities(true);
     try {
-      const res = await apiFetch<{ data?: { capabilities?: CapabilityMap } }>(
-        "/api/settings/store",
-        {
-          method: "PUT",
-          body: { featureConfig: capabilities },
-        }
-      );
+      const res = await apiFetch<{
+        data?: {
+          capabilities?: CapabilityMap;
+          planLimits?: PlanLimits | null;
+          operationalSafety?: TenantOperationalSafetySnapshot | null;
+        };
+        warnings?: string[];
+      }>("/api/settings/store", {
+        method: "PUT",
+        body: { featureConfig: capabilities },
+      });
       if (res.data?.capabilities) {
         setCapabilities(res.data.capabilities);
       }
-      toast.success("Pengaturan fitur usaha disimpan. Muat ulang halaman bila menu navigasi berubah.");
+      if (res.data?.planLimits !== undefined) {
+        setPlanLimits(res.data.planLimits ?? null);
+      }
+      if (res.data?.operationalSafety !== undefined) {
+        setOperationalSafety(res.data.operationalSafety ?? null);
+      }
+      await refreshSession({ broadcast: true });
+      toast.success("Pengaturan fitur usaha berhasil disimpan dan langsung diterapkan.");
+      if (Array.isArray(res.warnings) && res.warnings.length > 0) {
+        toast.info(res.warnings.join(" "));
+      }
     } catch (err) {
       const message =
         err instanceof ApiError ? err.message : "Gagal menyimpan fitur usaha";
       toast.error(message);
+      await fetchStore();
     } finally {
       setSavingCapabilities(false);
     }
@@ -731,6 +808,7 @@ export default function SettingsPage() {
 
               {/* Simulasi Pratinjau Perhitungan Transaksi */}
               {(() => {
+                const taxCapEnabled = capabilities?.transactionTax !== false;
                 const sampleSubtotal = 100_000;
                 const srvRate = Number(storeForm.serviceChargeRate) || 0;
                 const txRate = storeForm.taxType === "NONE" ? 0 : Number(storeForm.taxRate) || 0;
@@ -751,6 +829,13 @@ export default function SettingsPage() {
                 const rounding = total - preRound;
                 return (
                   <div className="rounded-xl border border-border bg-muted/40 p-4 space-y-2 text-xs">
+                    {!taxCapEnabled && (
+                      <p className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900 dark:border-amber-500/30 dark:bg-amber-950/40 dark:text-amber-200">
+                        Modul &ldquo;Pajak Transaksi &amp; Biaya Layanan&rdquo; sedang nonaktif di
+                        Konfigurasi Modular, sehingga kasir tidak memungut pajak (0%) hingga modul
+                        diaktifkan kembali atau Anda menekan Simpan Perubahan pada konfigurasi pajak.
+                      </p>
+                    )}
                     <p className="font-bold text-foreground">
                       Simulasi Struk Kasir (Contoh Belanja Rp 100.000)
                     </p>
@@ -814,9 +899,22 @@ export default function SettingsPage() {
           <CardContent className="space-y-4">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {CAPABILITY_DEFINITIONS.filter((c) => c.configurableByOwner).map((cap) => {
-                const lockedByPlan = Boolean(
-                  cap.planFlag && planLimits && planLimits[cap.planFlag] === false
+                const lockedByPlan = isCapabilityLockedByPlan(
+                  cap.key,
+                  planLimits,
+                  operationalSafety?.activeOutletsCount ?? 0
                 );
+                const prereqs = getCapabilityPrerequisites(cap.key);
+                const blockerHint =
+                  cap.key === "cashierShift" && (operationalSafety?.openShiftsCount ?? 0) > 0
+                    ? `${operationalSafety!.openShiftsCount} shift kasir masih OPEN`
+                    : cap.key === "kitchenDisplay" &&
+                        (operationalSafety?.activeKitchenOrdersCount ?? 0) > 0
+                      ? `${operationalSafety!.activeKitchenOrdersCount} antrean dapur aktif`
+                      : cap.key === "stockTransfer" &&
+                          (operationalSafety?.pendingTransfersCount ?? 0) > 0
+                        ? `${operationalSafety!.pendingTransfersCount} transfer stok berjalan`
+                        : null;
                 const enabled = capabilities[cap.key];
                 return (
                   <label
@@ -830,8 +928,10 @@ export default function SettingsPage() {
                     <input
                       type="checkbox"
                       checked={enabled}
-                      disabled={lockedByPlan}
-                      onChange={(e) => handleToggleCapability(cap.key, e.target.checked)}
+                      disabled={lockedByPlan || savingCapabilities}
+                      onChange={(e) => {
+                        void handleToggleCapability(cap.key, e.target.checked);
+                      }}
                       className="mt-0.5 size-4 rounded border-border accent-primary"
                     />
                     <div className="flex-1 min-w-0 space-y-0.5">
@@ -840,6 +940,16 @@ export default function SettingsPage() {
                         {lockedByPlan && (
                           <Badge variant="muted" className="text-[10px] gap-1">
                             <Lock className="size-2.5" /> Perlu Upgrade Paket
+                          </Badge>
+                        )}
+                        {prereqs.length > 0 && (
+                          <Badge variant="muted" className="text-[10px]">
+                            Prasyarat: {prereqs.map(getCapabilityLabel).join(" & ")}
+                          </Badge>
+                        )}
+                        {blockerHint && (
+                          <Badge variant="warning" className="text-[10px]">
+                            Aktif: {blockerHint}
                           </Badge>
                         )}
                       </div>

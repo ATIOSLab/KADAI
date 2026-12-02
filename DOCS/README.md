@@ -21,6 +21,15 @@ Pusat dokumentasi produk, riset pasar & regulasi, serta laporan audit teknis dan
 - [TAX_REGULATORY_RESEARCH.md](file:///d:/Aplikasi/KADAI/docs/research/TAX_REGULATORY_RESEARCH.md) — Riset resmi PMK 131/2024 (PPN 12% / 11% efektif), UU HKPD 1/2022 & Perda Pekanbaru 1/2024 (PBJT), PP 55/2022 & PP 20/2026 (PPh Final UMKM), dan IAI SAK EMKM.
 
 ## 3. Audit, QA & Change Tracking (`docs/audit/`)
+- [FULL_FUNCTIONAL_AUDIT.md](file:///d:/Aplikasi/KADAI/DOCS/audit/FULL_FUNCTIONAL_AUDIT.md) — Laporan audit fungsional menyeluruh, akar masalah reaktivitas modular, & integrasi akhir sistem.
+- [FEATURE_CONFIGURATION_AUDIT.md](file:///d:/Aplikasi/KADAI/DOCS/audit/FEATURE_CONFIGURATION_AUDIT.md) — Audit end-to-end 12 fitur & modul usaha (UI Settings → API → DB → Session → Navigasi → Business Logic).
+- [FEATURE_DEPENDENCY_MATRIX.md](file:///d:/Aplikasi/KADAI/DOCS/audit/FEATURE_DEPENDENCY_MATRIX.md) — Graf dependensi antarmodul (`CAPABILITY_DEPENDENCIES`) & operational safety blockers (`409 ACTIVE_OPERATIONS_EXIST`).
+- [FEATURE_ACCESS_MATRIX.md](file:///d:/Aplikasi/KADAI/DOCS/audit/FEATURE_ACCESS_MATRIX.md) — Matriks lapisan akses 5-tier (Plan Lock → Feature Config → Route Guard → Nav Filter → API Guard).
+- [SETTINGS_INTEGRATION_MATRIX.md](file:///d:/Aplikasi/KADAI/DOCS/audit/SETTINGS_INTEGRATION_MATRIX.md) — Peta integrasi seluruh pengaturan toko/pajak/shift/modular ke alur hilir.
+- [FUNCTIONAL_TEST_MATRIX.md](file:///d:/Aplikasi/KADAI/DOCS/audit/FUNCTIONAL_TEST_MATRIX.md) — Matriks skenario uji fungsional (`FIXED & VERIFIED`, `PASS`, `PARTIAL`, `0` fail).
+- [E2E_TEST_REPORT.md](file:///d:/Aplikasi/KADAI/DOCS/audit/E2E_TEST_REPORT.md) — Laporan pengujian Playwright real-browser `64/64` skenario + rekonsiliasi stok & paginasi.
+- [REGRESSION_TEST_REPORT.md](file:///d:/Aplikasi/KADAI/DOCS/audit/REGRESSION_TEST_REPORT.md) — Laporan `tsc`, `eslint`, `next build` (`114/114`), dan `470/470` automated regression tests.
+- [BUG_FIX_TRACKER.md](file:///d:/Aplikasi/KADAI/DOCS/audit/BUG_FIX_TRACKER.md) — Pelacakan `BUG-FUNC-01` s.d. `BUG-FUNC-12` lengkap dengan root cause & verifikasi.
 - [PRODUCT_REASSESSMENT.md](file:///d:/Aplikasi/KADAI/docs/audit/PRODUCT_REASSESSMENT.md) — Laporan reassessment produk sebelum vs sesudah reengineering.
 - [IMPLEMENTATION_TRACKER.md](file:///d:/Aplikasi/KADAI/docs/audit/IMPLEMENTATION_TRACKER.md) — Status eksekusi Phase 1–8.
 - [GLOBAL_UI_CONSISTENCY.md](file:///d:/Aplikasi/KADAI/docs/audit/GLOBAL_UI_CONSISTENCY.md) — Standardisasi design system & perbaikan runtime dev overlay.

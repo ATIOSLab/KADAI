@@ -7,6 +7,7 @@ import { resolveTenantScope } from "@/lib/tenant-scope";
 import { FINANCE_ROLES, hasRequiredRole } from "@/lib/rbac";
 import { describeEffectiveTaxProfile } from "@/lib/tax-labels";
 import { calculateGrossProfit, calculateNetRevenue } from "@/lib/pricing-rates";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
 
 export async function GET(req: NextRequest) {
   try {
@@ -21,6 +22,14 @@ export async function GET(req: NextRequest) {
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return NextResponse.json({ error: scope.message }, { status: scope.status });
+    }
+
+    const capCheck = await requireTenantCapability(scope.storeId, "taxReport");
+    if (!capCheck.allowed) {
+      return NextResponse.json(
+        { error: capCheck.message, code: capCheck.code },
+        { status: 403 }
+      );
     }
 
     const { searchParams } = new URL(req.url);

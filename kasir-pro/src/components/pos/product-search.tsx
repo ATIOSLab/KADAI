@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatCurrency } from "@/lib/utils";
 import { soundEffects } from "@/lib/audio-effects";
+import { useSessionUser } from "@/hooks/use-session-user";
 import type { Category, ProductWithStock } from "@/types";
 
 export function ProductSearch({
@@ -32,6 +33,11 @@ export function ProductSearch({
   const addItem = useCart((state) => state.addItem);
   const cartItems = useCart((state) => state.items);
   const catalogVersion = useCart((state) => state.catalogVersion);
+  const { user } = useSessionUser();
+  const inventoryTrackingEnabled = user?.capabilities?.inventoryTracking !== false;
+
+  const isNonStockProduct = (product: ProductWithStock) =>
+    product.productType === "SERVICE" || !inventoryTrackingEnabled;
 
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(search), 300);
@@ -123,6 +129,8 @@ export function ProductSearch({
   const filteredProducts = useMemo(
     () =>
       products.map((product) => {
+        const nonStock =
+          product.productType === "SERVICE" || !inventoryTrackingEnabled;
         const relatedCartItems = cartItems.filter(
           (item) => item.productId === product.id
         );
@@ -134,25 +142,34 @@ export function ProductSearch({
           (sum, batch) => sum + batch.remainingQty,
           0
         );
+        const effectivePrice =
+          displayPricingBatches.length > 0
+            ? displayPricingBatches[0].sellingPrice
+            : nonStock
+              ? product.currentSellingPrice
+              : null;
+        const isAvailable = nonStock
+          ? Boolean(effectivePrice && effectivePrice > 0)
+          : displayStock > 0;
 
         return {
           ...product,
+          nonStock,
+          isAvailable,
           displayPricingBatches,
           displayStock,
-          displayCurrentSellingPrice:
-            displayPricingBatches.length > 0
-              ? displayPricingBatches[0].sellingPrice
-              : null,
+          displayCurrentSellingPrice: effectivePrice,
         };
       }),
-    [cartItems, products]
+    [cartItems, inventoryTrackingEnabled, products]
   );
 
   const handleAddToCart = (
     product: ProductWithStock,
     displayStock: number
   ) => {
-    if (!product.currentSellingPrice || displayStock <= 0) {
+    const nonStock = isNonStockProduct(product);
+    if (!product.currentSellingPrice || (!nonStock && displayStock <= 0)) {
       soundEffects.playWarningBuzz();
       return;
     }
@@ -168,7 +185,7 @@ export function ProductSearch({
       quantity: 1,
       unitPrice: product.currentSellingPrice,
       discountAmount: 0,
-      maxStock: product.totalStock,
+      maxStock: nonStock ? 9999 : product.totalStock,
       selectedBatchId: null,
       pricingBatches: product.pricingBatches,
     });
@@ -184,7 +201,7 @@ export function ProductSearch({
     // If debounce already settled and matched exactly 1 product, add immediately
     if (!loading && query === debouncedSearch.trim() && filteredProducts.length === 1) {
       const matched = filteredProducts[0];
-      if (matched.displayStock > 0) {
+      if (matched.isAvailable) {
         handleAddToCart(matched, matched.displayStock);
         setSearch("");
       } else {
@@ -221,7 +238,8 @@ export function ProductSearch({
       const relatedCartItems = cartItems.filter((item) => item.productId === exact.id);
       const remaining = getRemainingPricingBatches(exact.pricingBatches, relatedCartItems);
       const remainingStock = remaining.reduce((sum, b) => sum + b.remainingQty, 0);
-      if (remainingStock > 0 && exact.currentSellingPrice) {
+      const exactNonStock = isNonStockProduct(exact);
+      if ((exactNonStock || remainingStock > 0) && exact.currentSellingPrice) {
         handleAddToCart(exact, remainingStock);
         setSearch("");
       } else {
@@ -349,7 +367,7 @@ export function ProductSearch({
               key={product.id}
               onClick={() => handleAddToCart(product, product.displayStock)}
               className="neo-card p-3 text-left neo-hover group cursor-pointer"
-              disabled={product.displayStock <= 0}
+              disabled={!product.isAvailable}
             >
               <ProductImage
                 src={product.image}
@@ -367,13 +385,19 @@ export function ProductSearch({
                 </span>
                 <Badge
                   variant={
-                    product.displayStock <= product.lowStockThreshold
-                      ? "danger"
-                      : "muted"
+                    product.nonStock
+                      ? "muted"
+                      : product.displayStock <= product.lowStockThreshold
+                        ? "danger"
+                        : "muted"
                   }
                   className="text-[10px]"
                 >
-                  {product.displayStock}
+                  {product.productType === "SERVICE"
+                    ? "Layanan"
+                    : !inventoryTrackingEnabled
+                      ? "Tersedia"
+                      : product.displayStock}
                 </Badge>
               </div>
             </button>
@@ -386,7 +410,7 @@ export function ProductSearch({
               key={product.id}
               onClick={() => handleAddToCart(product, product.displayStock)}
               className="w-full neo-card p-3 flex items-center gap-3 neo-hover cursor-pointer"
-              disabled={product.displayStock <= 0}
+              disabled={!product.isAvailable}
             >
               <ProductImage
                 src={product.image}
@@ -403,7 +427,11 @@ export function ProductSearch({
                   {formatCurrency(product.displayCurrentSellingPrice || 0)}
                 </p>
                 <p className="text-xs text-text-muted">
-                  Stok: {product.displayStock}
+                  {product.productType === "SERVICE"
+                    ? "Layanan"
+                    : !inventoryTrackingEnabled
+                      ? "Tersedia"
+                      : `Stok: ${product.displayStock}`}
                 </p>
               </div>
             </button>

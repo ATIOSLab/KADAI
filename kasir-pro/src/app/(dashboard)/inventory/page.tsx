@@ -141,6 +141,7 @@ export default function InventoryPage() {
     user?.role === "ADMIN" ||
     user?.role === "MANAGER" ||
     user?.role === "INVENTORY";
+  const batchExpiryEnabled = Boolean(user?.capabilities?.batchExpiry);
 
   return (
     <div className="space-y-6 animate-slide-up pb-24 lg:pb-8">
@@ -167,7 +168,11 @@ export default function InventoryPage() {
       </PageHeader>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          batchExpiryEnabled ? "lg:grid-cols-4" : "lg:grid-cols-3"
+        } gap-3 sm:gap-4`}
+      >
         <StatCard
           title="Total Produk"
           value={loading ? "—" : totalProducts}
@@ -212,35 +217,37 @@ export default function InventoryPage() {
             badge={lowStockCount > 0 ? "Perlu Restock" : "Aman"}
           />
         </div>
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            setShowExpiringOnly(!showExpiringOnly);
-            setShowLowOnly(false);
-            setPage(1);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === " ") {
-              e.preventDefault();
+        {batchExpiryEnabled && (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
               setShowExpiringOnly(!showExpiringOnly);
               setShowLowOnly(false);
               setPage(1);
-            }
-          }}
-          className={`rounded-xl transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
-            showExpiringOnly ? "ring-2 ring-amber-500/60" : ""
-          }`}
-        >
-          <StatCard
-            title="Mendekati Expired"
-            value={loading ? "—" : expiringCount}
-            description={showExpiringOnly ? "Filter aktif — klik reset" : "Batch <= 30 hari kedaluwarsa"}
-            icon={Clock}
-            badgeVariant={expiringCount > 0 ? "warning" : "success"}
-            badge={expiringCount > 0 ? "Pantau FEFO" : "Bersih"}
-          />
-        </div>
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setShowExpiringOnly(!showExpiringOnly);
+                setShowLowOnly(false);
+                setPage(1);
+              }
+            }}
+            className={`rounded-xl transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 ${
+              showExpiringOnly ? "ring-2 ring-amber-500/60" : ""
+            }`}
+          >
+            <StatCard
+              title="Mendekati Expired"
+              value={loading ? "—" : expiringCount}
+              description={showExpiringOnly ? "Filter aktif — klik reset" : "Batch <= 30 hari kedaluwarsa"}
+              icon={Clock}
+              badgeVariant={expiringCount > 0 ? "warning" : "success"}
+              badge={expiringCount > 0 ? "Pantau FEFO" : "Bersih"}
+            />
+          </div>
+        )}
       </div>
 
       {/* Search & Filter */}
@@ -289,18 +296,20 @@ export default function InventoryPage() {
         >
           <AlertTriangle className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1" /> Low Stock
         </Button>
-        <Button
-          size="sm"
-          variant={showExpiringOnly ? "danger" : "outline"}
-          onClick={() => {
-            setShowExpiringOnly(!showExpiringOnly);
-            setShowLowOnly(false);
-            setPage(1);
-          }}
-          className="h-9 sm:h-10 text-xs"
-        >
-          <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1" /> Mendekati Expired
-        </Button>
+        {batchExpiryEnabled && (
+          <Button
+            size="sm"
+            variant={showExpiringOnly ? "danger" : "outline"}
+            onClick={() => {
+              setShowExpiringOnly(!showExpiringOnly);
+              setShowLowOnly(false);
+              setPage(1);
+            }}
+            className="h-9 sm:h-10 text-xs"
+          >
+            <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4 mr-1" /> Mendekati Expired
+          </Button>
+        )}
 
         {(search.trim() || categoryFilter !== "ALL" || showLowOnly || showExpiringOnly) && (
           <Button
@@ -426,11 +435,15 @@ export default function InventoryPage() {
                             Aman
                           </Badge>
                         )}
-                        {item.criticalExpiringCount && item.criticalExpiringCount > 0 ? (
+                        {batchExpiryEnabled &&
+                        item.criticalExpiringCount &&
+                        item.criticalExpiringCount > 0 ? (
                           <Badge variant="danger" className="text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-lg">
                             Exp &lt; 7 Hari ({item.criticalExpiringCount})
                           </Badge>
-                        ) : item.warningExpiringCount && item.warningExpiringCount > 0 ? (
+                        ) : batchExpiryEnabled &&
+                          item.warningExpiringCount &&
+                          item.warningExpiringCount > 0 ? (
                           <Badge className={`${statusColorClasses("warningStrong")} text-[9px] sm:text-[10px] px-1.5 py-0.5 rounded-lg`}>
                             Exp &lt; 30 Hari ({item.warningExpiringCount})
                           </Badge>

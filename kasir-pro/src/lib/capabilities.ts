@@ -150,6 +150,109 @@ export const CAPABILITY_DEFINITIONS: readonly CapabilityDefinition[] = [
   },
 ];
 
+/**
+ * Graf dependensi antarfitur (Single Source of Truth).
+ * Setiap kapabilitas di key membutuhkan seluruh kapabilitas prasyarat di array-nya.
+ */
+export const CAPABILITY_DEPENDENCIES: Partial<Record<CapabilityKey, readonly CapabilityKey[]>> = {
+  batchExpiry: ["inventoryTracking"],
+  recipeBom: ["inventoryTracking"],
+  stockTransfer: ["inventoryTracking", "multiOutlet"],
+};
+
+export function getCapabilityLabel(key: CapabilityKey): string {
+  return CAPABILITY_DEFINITIONS.find((d) => d.key === key)?.label ?? key;
+}
+
+export function getCapabilityPrerequisites(key: CapabilityKey): readonly CapabilityKey[] {
+  return CAPABILITY_DEPENDENCIES[key] ?? [];
+}
+
+export function getCapabilityDependents(key: CapabilityKey): CapabilityKey[] {
+  return CAPABILITY_KEYS.filter((candidate) =>
+    (CAPABILITY_DEPENDENCIES[candidate] ?? []).includes(key)
+  );
+}
+
+export interface DependencyConflict {
+  capability: CapabilityKey;
+  missing: CapabilityKey[];
+  message: string;
+}
+
+export function validateCapabilityDependencies(
+  map: CapabilityMap
+): { valid: true } | { valid: false; conflicts: DependencyConflict[] } {
+  const conflicts: DependencyConflict[] = [];
+
+  for (const key of CAPABILITY_KEYS) {
+    if (!map[key]) continue;
+    const prereqs = getCapabilityPrerequisites(key);
+    const missing = prereqs.filter((p) => !map[p]);
+    if (missing.length > 0) {
+      const capLabel = getCapabilityLabel(key);
+      const missingLabels = missing.map(getCapabilityLabel).join(" dan ");
+      conflicts.push({
+        capability: key,
+        missing,
+        message: `Fitur "${capLabel}" membutuhkan fitur ${missingLabels} tetap aktif.`,
+      });
+    }
+  }
+
+  if (conflicts.length > 0) {
+    return { valid: false, conflicts };
+  }
+  return { valid: true };
+}
+
+/**
+ * Hitung dampak toggle kapabilitas beserta seluruh prasyarat atau fitur turunannya.
+ * UI menggunakan daftar `autoEnabled` / `autoDisabled` ini untuk meminta konfirmasi
+ * eksplisit pengguna sebelum menerapkan perubahan — tidak ada aktivasi/penonaktifan diam-diam.
+ */
+export function applyCapabilityToggleWithDependencies(
+  current: CapabilityMap,
+  key: CapabilityKey,
+  nextValue: boolean
+): {
+  next: CapabilityMap;
+  autoEnabled: CapabilityKey[];
+  autoDisabled: CapabilityKey[];
+} {
+  const next: CapabilityMap = { ...current, [key]: nextValue };
+  const autoEnabled: CapabilityKey[] = [];
+  const autoDisabled: CapabilityKey[] = [];
+
+  if (nextValue) {
+    const queue: CapabilityKey[] = [...getCapabilityPrerequisites(key)];
+    while (queue.length > 0) {
+      const req = queue.shift()!;
+      if (!next[req]) {
+        next[req] = true;
+        autoEnabled.push(req);
+        for (const parentReq of getCapabilityPrerequisites(req)) {
+          if (!next[parentReq]) queue.push(parentReq);
+        }
+      }
+    }
+  } else {
+    const queue: CapabilityKey[] = [...getCapabilityDependents(key)];
+    while (queue.length > 0) {
+      const dep = queue.shift()!;
+      if (next[dep]) {
+        next[dep] = false;
+        autoDisabled.push(dep);
+        for (const childDep of getCapabilityDependents(dep)) {
+          if (next[childDep]) queue.push(childDep);
+        }
+      }
+    }
+  }
+
+  return { next, autoEnabled, autoDisabled };
+}
+
 const BASE_DEFAULTS: CapabilityMap = {
   inventoryTracking: true,
   batchExpiry: false,
@@ -253,12 +356,32 @@ export function parseFeatureConfig(raw: unknown): FeatureConfigOverrides {
   return result;
 }
 
+export function isCapabilityLockedByPlan(
+  key: CapabilityKey,
+  planLimits?: PlanLimits | null,
+  activeOutletCount = 0
+): boolean {
+  if (!planLimits) return false;
+  if (key === "kitchenDisplay" && planLimits.kds === false) return true;
+  if (key === "stockTransfer" && planLimits.transferStock === false) return true;
+  if (
+    (key === "multiOutlet" || key === "stockTransfer") &&
+    typeof planLimits.maxOutlets === "number" &&
+    planLimits.maxOutlets <= 1 &&
+    activeOutletCount <= 1
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Resolusi kapabilitas efektif untuk satu tenant dengan menggabungkan:
  *  1. Preset jenis usaha (default awal)
- *  2. Override konfigurasi tenant (`Store.featureConfig`)
- *  3. Kondisi operasional aktual (mis. sudah punya >1 outlet atau pajak aktif >0%)
+ *  2. Kondisi operasional aktual (mis. sudah punya >1 outlet atau pajak aktif >0%)
+ *  3. Override konfigurasi tenant (`Store.featureConfig`)
  *  4. Batas entitlement paket langganan (`PlanLimits`) sebagai ceiling keras
+ *  5. Penutupan graf dependensi setelah batas paket diterapkan
  */
 export function resolveStoreCapabilities(input: {
   businessType?: string | null;
@@ -266,6 +389,7 @@ export function resolveStoreCapabilities(input: {
   planLimits?: PlanLimits | null;
   activeOutletCount?: number;
   hasActiveTax?: boolean;
+  skipDependencyClosure?: boolean;
 }): CapabilityMap {
   const bt = input.businessType as BusinessTypeKey | undefined;
   const preset =
@@ -304,7 +428,6 @@ export function resolveStoreCapabilities(input: {
       resolved.stockTransfer = false;
     }
     if (typeof limits.maxOutlets === "number" && limits.maxOutlets <= 1) {
-      // Tetap biarkan melihat data lama jika sudah >1 outlet, namun transfer/multi-cabang baru dibatasi paket
       if ((input.activeOutletCount ?? 0) <= 1) {
         resolved.multiOutlet = false;
         resolved.stockTransfer = false;
@@ -312,33 +435,62 @@ export function resolveStoreCapabilities(input: {
     }
   }
 
+  // Penutupan dependensi keras agar resolver tidak pernah mengembalikan kombinasi mustahil
+  // (kecuali pemanggil secara eksplisit meminta melewati penutupan untuk validasi input).
+  if (!input.skipDependencyClosure) {
+    if (!resolved.inventoryTracking) {
+      resolved.batchExpiry = false;
+      resolved.recipeBom = false;
+      resolved.stockTransfer = false;
+    }
+    if (!resolved.multiOutlet) {
+      resolved.stockTransfer = false;
+    }
+  }
+
   return resolved;
 }
+
+const matchesBase = (pathname: string, base: string) =>
+  pathname === base || pathname.startsWith(`${base}/`);
 
 /**
  * Aturan pemetaan rute dashboard/API -> kapabilitas yang memayunginya (jika ada).
  * Hanya fitur opsional/lanjutan yang dipetakan di sini; Core POS (/dashboard, /pos,
- * /products, /inventory, /sales, /reports, /finance, /settings) selalu tersedia sesuai RBAC.
+ * /products, /sales, /reports, /finance, /customers, /settings) selalu tersedia sesuai RBAC.
  */
 export function getRequiredCapabilityForRoute(pathname: string): CapabilityKey | null {
-  if (pathname === "/kds" || pathname.startsWith("/kds/") || pathname === "/api/kds" || pathname.startsWith("/api/kds/")) {
+  if (matchesBase(pathname, "/kds") || matchesBase(pathname, "/api/kds")) {
     return "kitchenDisplay";
   }
-  if (pathname === "/tables" || pathname.startsWith("/tables/") || pathname === "/api/tables" || pathname.startsWith("/api/tables/")) {
+  if (matchesBase(pathname, "/tables") || matchesBase(pathname, "/api/tables")) {
     return "tableManagement";
   }
   if (
-    pathname === "/inventory/transfers" ||
-    pathname.startsWith("/inventory/transfers/") ||
-    pathname === "/api/inventory/transfers" ||
-    pathname.startsWith("/api/inventory/transfers/")
+    matchesBase(pathname, "/inventory/transfers") ||
+    matchesBase(pathname, "/api/inventory/transfers")
   ) {
     return "stockTransfer";
   }
-  if (pathname === "/catering" || pathname.startsWith("/catering/")) {
+  if (matchesBase(pathname, "/inventory")) {
+    return "inventoryTracking";
+  }
+  if (matchesBase(pathname, "/shifts")) {
+    return "cashierShift";
+  }
+  if (matchesBase(pathname, "/outlets")) {
+    return "multiOutlet";
+  }
+  if (matchesBase(pathname, "/finance/tax") || matchesBase(pathname, "/api/finance/tax-summary")) {
+    return "taxReport";
+  }
+  if (
+    matchesBase(pathname, "/catering") ||
+    /^\/api\/sales\/[^/]+\/catering-(payment|status)(\/|$)/.test(pathname)
+  ) {
     return "cateringBooking";
   }
-  if (pathname === "/laundry" || pathname.startsWith("/laundry/") || pathname === "/api/laundry/jobs" || pathname.startsWith("/api/laundry/jobs/")) {
+  if (matchesBase(pathname, "/laundry") || matchesBase(pathname, "/api/laundry/jobs")) {
     return "laundryWorkOrder";
   }
   return null;

@@ -10,6 +10,7 @@ import type { CashShift } from "@prisma/client";
 import { buildLiveShiftReport } from "@/lib/shift-service";
 import { varianceStatus } from "@/lib/shift";
 import { resolveDefaultOutletId } from "@/lib/outlet-resolution";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
 
 const openShiftSchema = z.object({
   openingCash: z.coerce
@@ -108,6 +109,11 @@ export async function POST(request: NextRequest) {
 
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) return jsonError(scope.message, scope.status);
+
+    const capCheck = await requireTenantCapability(scope.storeId, "cashierShift");
+    if (!capCheck.allowed) {
+      return jsonError(capCheck.message, 403, undefined, capCheck.code);
+    }
 
     const body = await request.json();
     const data = openShiftSchema.parse(body);

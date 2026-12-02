@@ -29,7 +29,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { navigationSections, isActivePath } from "@/components/layout/navigation";
+import { navigationSections, isActivePath, isNavItemVisible } from "@/components/layout/navigation";
 import { getDefaultPathForRole } from "@/lib/rbac";
 import { useLogout } from "@/hooks/use-logout";
 import { cn } from "@/lib/utils";
@@ -95,19 +95,7 @@ export function Navbar({
   const visibleSections = navigationSections
     .map((section) => ({
       ...section,
-      items: section.items.filter((item) => {
-        const matchesRole =
-          !item.roles || (currentUser ? item.roles.includes(currentUser.role) : false);
-        const matchesBusiness =
-          !item.businessTypes ||
-          !currentUser?.businessType ||
-          item.businessTypes.includes(currentUser.businessType);
-        const matchesCapability =
-          !item.capability ||
-          !currentUser?.capabilities ||
-          currentUser.capabilities[item.capability] !== false;
-        return matchesRole && matchesBusiness && matchesCapability;
-      }),
+      items: section.items.filter((item) => isNavItemVisible(item, currentUser)),
     }))
     .filter((section) => section.items.length > 0);
 

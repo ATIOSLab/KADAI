@@ -15,6 +15,7 @@ import { Prisma } from "@prisma/client";
 import { withWriteConflictRetry } from "@/lib/write-conflict-retry";
 import { Decimal } from "@prisma/client/runtime/library";
 import { resolveTenantScope } from "@/lib/tenant-scope";
+import { requireTenantCapability } from "@/lib/tenant-capabilities";
 
 // POST /api/products/[id]/produce
 export async function POST(
@@ -37,6 +38,11 @@ export async function POST(
     const scope = await resolveTenantScope(sessionUser);
     if (!scope.ok) {
       return jsonError(scope.message, scope.status);
+    }
+
+    const capCheck = await requireTenantCapability(scope.storeId, "recipeBom");
+    if (!capCheck.allowed) {
+      return jsonError(capCheck.message, 403, undefined, capCheck.code);
     }
 
     const { id: productId } = await params;
